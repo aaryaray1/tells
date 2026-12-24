@@ -136,6 +136,23 @@ def test_round_without_a_winner_is_not_usable(feed):
     assert problem(feed.replay.round) == "no winner"
 
 
+def test_inactive_substitutes_do_not_cost_us_the_round(feed):
+    state = full_state()
+    state["games"][0]["teams"][0]["players"].append(player("A5", "A") | {"participationStatus": "inactive"})
+    feed.round(2, 57)
+    feed.send(80, "round-ended-freezetime", state=state, full=True)
+    feed.win(90)
+    assert usable(feed.replay.round)
+    assert "A5" not in {p["player"] for p in feed.replay.round.players}
+
+
+def test_undoing_an_item_event_removes_that_item(feed):
+    for t, item in ((40, "spike"), (41, "operator")):
+        feed.send(t, "player-dropped-item", {"id": "A0"}, {"id": item})
+    feed.send(42, "player-!dropped-item", {"id": "A0"}, {"id": "spike"})
+    assert [i["item"] for i in feed.replay.round.items] == ["operator"]
+
+
 def test_undoing_barrier_drop_discards_what_followed_it(feed):
     feed.round(2, 57)
     feed.cast(60)

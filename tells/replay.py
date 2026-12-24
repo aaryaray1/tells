@@ -131,7 +131,8 @@ class Replay:
         }
         for team in game["teams"]:
             for player in team["players"]:
-                r.players.append(self._loadout(team, player))
+                if player.get("participationStatus") != "inactive":
+                    r.players.append(self._loadout(team, player))
 
     @staticmethod
     def _loadout(team, player):
@@ -222,14 +223,15 @@ class Replay:
 
     def _item(self, event, now):
         if self.round:
-            item = (event["target"].get("state") or {}).get("name") or event["target"]["id"]
             action = "pickup" if event["type"].endswith("pickedUp-item") else "drop"
-            self.round.items.append({"at": now, "player": event["actor"]["id"], "item": item, "action": action})
+            self.round.items.append({
+                "at": now, "player": event["actor"]["id"], "item": event["target"]["id"], "action": action,
+            })
 
     def _undo_item(self, event, now):
         if self.round:
             action = "pickup" if event["type"].endswith("pickedUp-item") else "drop"
-            drop_last(self.round.items, player=event["actor"]["id"], action=action)
+            drop_last(self.round.items, player=event["actor"]["id"], item=event["target"]["id"], action=action)
 
     def _track_positions(self, state, now):
         r = self.round

@@ -4,7 +4,7 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 
 ## 2026-12-24
 
-**Tools:** Claude Code wrote the code. Junie CLI 26.12.2 installed, not signed in yet, so it has built nothing so far.
+**Tools:** Claude Code wrote the extractor. Junie CLI 26.12.2 built the ability catalogue (task 01). Codex reviewed the code.
 
 **Decided**
 - Dropped the rank estimate from the original idea. Riot's developer policy prohibits alternatives to its ranking system.
@@ -20,6 +20,19 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 **Measured**
 - On the first 40 matches: 200 of 200 team scores and 1000 of 1000 player kill totals equal the official box score.
 - In a random 48 matches, 14 rounds were started and then rolled back.
+
+- First full run, 857 matches: 41,389 usable rounds, 1,200 dropped. Every mismatch with the official totals was in a game with a dropped round.
+- 1,158 of those drops were our bug. Teams list substitutes as `inactive`, and the code demanded exactly 10 players.
+
+**Handoffs**
+- Junie, task 01: classified all 96 ability IDs with 38 tests, stayed inside its two files, and listed the ambiguous choices. Accepted unchanged.
+- Codex, three reviews, 9 findings: 8 fixed. One rejected: it worried the last full snapshot could hold stale totals, and the full run showed no such mismatch.
+
+**Go/no-go prototype** (before the substitute fix, so to be repeated)
+- Attack site from the first 10 seconds, later matches only, planted rounds only: model 66.1%, site most attackers are nearest to 56.4%, map's most common site 48.0%, team's own favourite site 46.6%. n = 8,085.
+- Placeable habits, earlier matches against later ones: seen in 70%+ of rounds, later 65%. Seen in 50-70%, later 46%. Seen in 30-50%, later 28%.
+- Squared error against later rates, placeables: raw rate 0.0458, league average 0.0665, blend of both 0.0338.
+- Operator positions did not hold up, but only 37 habits had enough rounds to test.
 
 **In my words**
 
