@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from tells.extract import fingerprint, problem, round_rows, usable
+from tells.extract import extra_casts, fingerprint, problem, round_rows, usable
 from tells.replay import Replay, primary_weapon, replays
 
 
@@ -154,6 +154,38 @@ def test_partial_state_at_barrier_drop_is_reported_not_guessed(feed):
     feed.round(2, 57)
     feed.send(80, "round-ended-freezetime", state={"games": [{"id": "g1"}]})
     assert problem(feed.replay.round) == "no full state at barrier drop"
+
+
+def test_undoing_a_partial_barrier_drop_also_discards_events(feed):
+    feed.round(2, 57)
+    feed.send(80, "round-ended-freezetime", state={"games": [{"id": "g1"}]})
+    feed.kill(85)
+    feed.send(90, "round-!ended-freezetime")
+    feed.live(100)
+    assert feed.replay.round.kills == []
+
+
+def test_supplement_casts_from_an_undone_period_are_left_out(feed):
+    feed.round(2, 57)
+    feed.live(80)
+    feed.send(90, "round-!ended-freezetime")
+    feed.live(100)
+    feed.win(130)
+    frame = {"position": {"x": 1.0, "y": 2.0}, "view": {"x": 0.0, "y": 1.0}}
+
+    def cast(t):
+        return {"occurred_at": stamp(t), "game_id": "g1", "player_id": "A0", "ability": "trapwire",
+                "quality": "ok", "interpolated": frame}
+
+    kept = list(extra_casts([cast(70), cast(85), cast(95), cast(110)], [feed.replay.round]))
+    assert [round(c["t"]) for c in kept] == [-30, -5, 10]
+
+
+def test_latest_validity_wins_even_in_a_partial_state(feed):
+    feed.send(60, "grid-validated-series", state={"valid": True}, full=True)
+    feed.send(70, "grid-invalidated-series", state={"valid": False})
+    feed.send(80, "game-set-gameClock", state={"games": []})
+    assert feed.replay.valid is False
 
 
 def test_marker_goes_stale_when_an_input_changes(tmp_path):

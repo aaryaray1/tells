@@ -18,6 +18,8 @@ class Round:
     number: int
     started: float
     live: float | None = None
+    barrier: float | None = None
+    undone: list = field(default_factory=list)
     ended: float | None = None
     winner: str | None = None
     win_type: str | None = None
@@ -75,6 +77,7 @@ class Replay:
         self.game = None
         self.round = None
         self.final_state = None
+        self.valid = None
 
     def feed(self, envelope):
         now = seconds(envelope["occurredAt"])
@@ -82,6 +85,7 @@ class Replay:
             state = event.get("seriesState") or {}
             if event.get("includesFullState") and state:
                 self.final_state = state
+            self.valid = state.get("valid", self.valid)
             handler = self.HANDLERS.get(event["type"])
             if handler:
                 handler(self, event, now)
@@ -113,6 +117,8 @@ class Replay:
         self.round = self.rounds.get((game, number - 1))
 
     def _go_live(self, event, now):
+        if self.round:
+            self.round.barrier = now
         game = self._current(event.get("seriesState") or {})
         if not self.round or not game or not event.get("includesFullState"):
             return
@@ -148,12 +154,13 @@ class Replay:
 
     def _undo_live(self, event, now):
         r = self.round
-        if not r or r.live is None:
+        if not r or r.barrier is None:
             return
         for name in ("kills", "casts", "items"):
-            setattr(r, name, [row for row in getattr(r, name) if row["at"] < r.live])
+            setattr(r, name, [row for row in getattr(r, name) if row["at"] < r.barrier])
+        r.undone.append((r.barrier, now))
         r.positions, r.players, r.dead, r.last_xy = [], [], set(), {}
-        r.live = r.plant = r.ended = r.winner = r.win_type = None
+        r.live = r.barrier = r.plant = r.ended = r.winner = r.win_type = None
 
     def _win_round(self, event, now):
         if self.round:

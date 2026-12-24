@@ -107,6 +107,8 @@ def extra_casts(extra, rounds):
         i = bisect.bisect_right(starts, at) - 1
         if i < 0 or ordered[i].game != cast["game_id"] or at > ordered[i].ended:
             continue
+        if any(low <= at <= high for low, high in ordered[i].undone):
+            continue
         spot = aimed(cast)
         if spot:
             yield {
@@ -141,7 +143,7 @@ def extract_series(feed_path, supplement_path):
         session = {name: [] for name in TABLES}
         session["dropped"] = [{"game": r.game, "round": r.number, "reason": problem(r)}
                               for r in replay.rounds.values() if not usable(r)]
-        valid = bool((replay.final_state or {}).get("valid"))
+        valid = bool(replay.valid)
         for r in rounds:
             for name, new in round_rows(r, matched).items():
                 session[name].extend(new)
