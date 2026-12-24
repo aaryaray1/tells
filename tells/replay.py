@@ -114,11 +114,10 @@ class Replay:
 
     def _go_live(self, event, now):
         game = self._current(event.get("seriesState") or {})
-        if not self.round or not game:
+        if not self.round or not game or not event.get("includesFullState"):
             return
         r = self.round
-        r.live, r.dead, r.last_xy = now, set(), {}
-        r.positions, r.players = [], []
+        r.live, r.players = now, []
         self.games[self.game] = {
             "map": game["map"]["name"],
             "patch": (game.get("titleVersion") or {}).get("name"),
@@ -148,8 +147,13 @@ class Replay:
         }
 
     def _undo_live(self, event, now):
-        if self.round:
-            self.round.live = None
+        r = self.round
+        if not r or r.live is None:
+            return
+        for name in ("kills", "casts", "items"):
+            setattr(r, name, [row for row in getattr(r, name) if row["at"] < r.live])
+        r.positions, r.players, r.dead, r.last_xy = [], [], set(), {}
+        r.live = r.plant = r.ended = r.winner = r.win_type = None
 
     def _win_round(self, event, now):
         if self.round:

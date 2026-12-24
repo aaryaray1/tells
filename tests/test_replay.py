@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from tells.extract import round_rows, usable
+from tells.extract import fingerprint, problem, round_rows, usable
 from tells.replay import Replay, primary_weapon, replays
 
 
@@ -133,6 +133,36 @@ def test_positions_skip_repeats_dead_players_and_finished_rounds(feed):
 
 def test_round_without_a_winner_is_not_usable(feed):
     assert not usable(feed.replay.round)
+    assert problem(feed.replay.round) == "no winner"
+
+
+def test_undoing_barrier_drop_discards_what_followed_it(feed):
+    feed.round(2, 57)
+    feed.cast(60)
+    feed.live(80)
+    feed.kill(85)
+    feed.cast(86)
+    feed.send(90, "round-!ended-freezetime")
+    feed.live(100)
+    r = feed.replay.round
+    assert r.kills == [] and r.dead == set()
+    assert len(r.casts) == 1
+    assert len(r.positions) == 10
+
+
+def test_partial_state_at_barrier_drop_is_reported_not_guessed(feed):
+    feed.round(2, 57)
+    feed.send(80, "round-ended-freezetime", state={"games": [{"id": "g1"}]})
+    assert problem(feed.replay.round) == "no full state at barrier drop"
+
+
+def test_marker_goes_stale_when_an_input_changes(tmp_path):
+    source = tmp_path / "feed.zst"
+    source.write_bytes(b"one")
+    before = fingerprint(source, None)
+    assert fingerprint(source, None) == before
+    source.write_bytes(b"longer")
+    assert fingerprint(source, None) != before
 
 
 def test_primary_weapon_prefers_the_rifle_slot():

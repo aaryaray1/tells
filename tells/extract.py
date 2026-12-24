@@ -1,18 +1,30 @@
 import argparse
 import bisect
 import csv
+import hashlib
 import os
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 import pandas as pd
 
-from tells.config import CACHE_DIR, DATA_DIR
+from tells.config import CACHE_DIR, DATA_DIR, ROOT
 from tells.feed import read_lines, seconds
 from tells.replay import replays
 
-TABLES = ("games", "rounds", "players", "positions", "kills", "casts", "items", "checks")
-AIM = ("vx", "vy")
+TABLES = ("games", "rounds", "players", "positions", "kills", "casts", "items", "checks", "dropped")
+SOURCES = ("feed.py", "replay.py", "extract.py")
+
+
+def fingerprint(*inputs):
+    digest = hashlib.sha256()
+    for name in SOURCES:
+        digest.update((ROOT / "tells" / name).read_bytes())
+    for path in inputs:
+        if path and path.exists():
+            info = path.stat()
+            digest.update(f"{path.name}:{info.st_size}:{info.st_mtime_ns}".encode())
+    return digest.hexdigest()
 
 
 def supplement_index(path):
@@ -45,8 +57,18 @@ def aimed(cast):
     }
 
 
+def problem(r):
+    if r.live is None:
+        return "no full state at barrier drop"
+    if r.winner is None:
+        return "no winner"
+    if len(r.players) != 10:
+        return f"{len(r.players)} players"
+    return None
+
+
 def usable(r):
-    return r.live is not None and r.winner is not None and len(r.players) == 10
+    return problem(r) is None
 
 
 def round_rows(r, matched):
@@ -117,6 +139,9 @@ def extract_series(feed_path, supplement_path):
     for number, replay in enumerate(replays(read_lines(feed_path)), 1):
         rounds = [r for r in replay.rounds.values() if usable(r)]
         session = {name: [] for name in TABLES}
+        session["dropped"] = [{"game": r.game, "round": r.number, "reason": problem(r)}
+                              for r in replay.rounds.values() if not usable(r)]
+        valid = bool((replay.final_state or {}).get("valid"))
         for r in rounds:
             for name, new in round_rows(r, matched).items():
                 session[name].extend(new)
@@ -129,20 +154,24 @@ def extract_series(feed_path, supplement_path):
                 "min_x": low["x"], "min_y": low["y"], "max_x": high["x"], "max_y": high["y"],
             })
         for name in TABLES:
-            rows[name].extend({"session": number} | row for row in session[name])
+            rows[name].extend({"session": number, "valid": valid} | row for row in session[name])
     return rows
 
 
 def run_one(series_id, feed_path, supplement_path, out_dir):
     done = out_dir / f"{series_id}.done"
-    if done.exists():
+    current = fingerprint(feed_path, supplement_path)
+    if done.exists() and done.read_text() == current:
         return series_id
+    done.unlink(missing_ok=True)
     for name, rows in extract_series(feed_path, supplement_path).items():
+        target = out_dir / name / f"{series_id}.parquet"
+        target.unlink(missing_ok=True)
         if rows:
             frame = pd.DataFrame(rows)
             frame.insert(0, "series", series_id)
-            frame.to_parquet(out_dir / name / f"{series_id}.parquet", index=False)
-    done.touch()
+            frame.to_parquet(target, index=False)
+    done.write_text(current)
     return series_id
 
 
