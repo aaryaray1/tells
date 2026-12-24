@@ -1,0 +1,97 @@
+import { useEffect, useState } from "react";
+
+export type Side = "attacker" | "defender";
+export type Sample = { rounds: number; maps: number; first: string | null; last: string | null };
+export type Cell = { cx: number; cy: number; rounds: number };
+export type Choice = { id: string; name: string; rounds: number };
+
+export type Options = {
+  teams: { id: string; name: string; rounds: number; maps: string[]; latest: string }[];
+  maps: { map: string; rounds: number }[];
+  kinds: string[];
+  weapons: string[];
+};
+
+export type Choices = Record<"player" | "agent" | "patch" | "composition", Choice[]>;
+
+export type MapShape = { map: string; path: string };
+
+export type Finding = {
+  player: string;
+  name: string;
+  agent: string;
+  side: Side;
+  ability: string;
+  abilityName: string;
+  kind: string;
+  x: number;
+  y: number;
+  aim: [number, number] | null;
+  time: number;
+  cell: [number, number];
+  hits: number;
+  rounds: number;
+  maps: number;
+  rate: number;
+  low: number;
+  high: number;
+  others: number;
+  expected: number;
+  edge: number;
+};
+
+export type Utility = { sample: Sample; findings: Finding[]; heat: Cell[]; heatSize: number };
+
+export type Holder = { player: string; name: string; agent: string; side: Side; rounds: number; won: number; maps: number };
+export type Phase = { player: string; side: Side; phase: number; rounds: number; forward: number };
+
+export type OperatorProfile = {
+  sample: Sample;
+  holders: Holder[];
+  phases: Phase[];
+  heat: (Cell & { phase: number })[];
+  heatSize: number;
+  phaseBounds: [number, number][];
+  carry: { rounds: number; held: number; games: number; shared_games: number };
+};
+
+export type EvidenceRow = {
+  series: string;
+  game: number;
+  round: number;
+  date: string;
+  event: string | null;
+  opponent: string | null;
+  won: boolean;
+  time: number;
+};
+
+type Params = Record<string, string | string[] | number | undefined>;
+
+export function apiUrl(path: string, params: Params = {}) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === "") continue;
+    for (const item of Array.isArray(value) ? value : [value]) query.append(key, String(item));
+  }
+  const text = query.toString();
+  return `/api/${path}${text ? `?${text}` : ""}`;
+}
+
+export type Loaded<T> = { data?: T; error?: string; loading: boolean };
+
+export function useApi<T>(url: string | null): Loaded<T> {
+  const [state, setState] = useState<Loaded<T> & { url: string | null }>({ url: null, loading: true });
+  useEffect(() => {
+    if (!url) return;
+    const control = new AbortController();
+    fetch(url, { signal: control.signal })
+      .then((reply) => (reply.ok ? reply.json() : Promise.reject(new Error(`The server answered ${reply.status}`))))
+      .then((data: T) => setState({ url, data, loading: false }))
+      .catch((problem: Error) => {
+        if (problem.name !== "AbortError") setState({ url, error: problem.message, loading: false });
+      });
+    return () => control.abort();
+  }, [url]);
+  return state.url === url ? state : { loading: true };
+}

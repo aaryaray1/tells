@@ -1,0 +1,23 @@
+import type { Finding, Sample } from "./api";
+
+export const percent = (share: number) => `${Math.round(share * 100)}%`;
+
+export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+export const sideName = (side: string) => (side === "attacker" ? "attack" : "defense");
+
+export function castTime(seconds: number) {
+  const whole = Math.round(Math.abs(seconds));
+  if (whole === 0) return "as the barriers drop";
+  return seconds < 0 ? `${whole}s before the barriers drop` : `${whole}s into the round`;
+}
+
+export function dates(sample: Sample) {
+  const show = (day: string) =>
+    new Date(`${day}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  return sample.first && sample.last ? `${show(sample.first)} to ${show(sample.last)}` : "";
+}
+
+export const findingKey = (f: Finding) => [f.player, f.agent, f.side, f.ability, ...f.cell].join("|");

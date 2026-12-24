@@ -156,7 +156,8 @@ territory as (
     where r.map = $map and p.t between 0 and 20 group by all),
 spots as (
     select h.player, h.side, {key}, p.t, p.x, p.y,
-           coalesce(z.attackers >= $forward and z.seen >= 50, false) as ahead
+           coalesce(z.seen >= 50 and $forward <= case h.side when 'defender' then z.attackers
+                    else 1 - z.attackers end, false) as ahead
     from held h join positions p using ({key}, player)
     left join territory z on z.cx = floor(p.x / $cell)::int and z.cy = floor(p.y / $cell)::int
     where p.t between 0 and 140)

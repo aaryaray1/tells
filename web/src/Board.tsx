@@ -1,0 +1,91 @@
+import { useMemo } from "react";
+import type { Cell, Finding, MapShape } from "./api";
+import { findingKey } from "./format";
+
+type Props = {
+  shape: MapShape;
+  heat: Cell[];
+  heatSize: number;
+  heatLabel: string;
+  findings?: Finding[];
+  selected?: string | null;
+  onSelect?: (key: string) => void;
+};
+
+function boundsOf(path: string) {
+  const numbers = (path.match(/-?\d+/g) ?? []).map(Number);
+  const xs = numbers.filter((_, i) => i % 2 === 0);
+  const ys = numbers.filter((_, i) => i % 2 === 1);
+  const left = Math.min(...xs);
+  const top = Math.min(...ys);
+  return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
+}
+
+export function Board({ shape, heat, heatSize, heatLabel, findings = [], selected, onSelect }: Props) {
+  const box = useMemo(() => boundsOf(shape.path), [shape.path]);
+  const unit = Math.max(box.width, box.height) / 100;
+  const pad = unit * 3;
+  const most = Math.max(1, ...heat.map((c) => c.rounds));
+  const ordered = findings.map((finding, i) => ({ finding, rank: i + 1, key: findingKey(finding) }));
+  const front = ordered.sort((a, b) => Number(a.key === selected) - Number(b.key === selected) || b.rank - a.rank);
+
+  return (
+    <figure className="board">
+      <svg
+        viewBox={`${box.left - pad} ${box.top - pad} ${box.width + pad * 2} ${box.height + pad * 2}`}
+        role="group"
+        aria-label={`Map of ${shape.map}`}
+      >
+        <clipPath id="floor">
+          <path d={shape.path} clipRule="evenodd" />
+        </clipPath>
+        <path d={shape.path} className="floor" fillRule="evenodd" strokeWidth={unit * 0.35} />
+        <g clipPath="url(#floor)">
+          {heat.map((c) => (
+            <rect
+              key={`${c.cx},${c.cy}`}
+              className="heat"
+              x={c.cx * heatSize}
+              y={c.cy * heatSize}
+              width={heatSize}
+              height={heatSize}
+              opacity={0.12 + 0.78 * Math.sqrt(c.rounds / most)}
+            >
+              <title>{`${c.rounds} rounds`}</title>
+            </rect>
+          ))}
+        </g>
+        {front.map(({ finding: f, rank, key }) => (
+          <g
+            key={key}
+            className={key === selected ? "pin is-selected" : "pin"}
+            transform={`translate(${f.x} ${f.y})`}
+            role="button"
+            tabIndex={0}
+            aria-pressed={key === selected}
+            aria-label={`Habit ${rank}: ${f.name}, ${f.abilityName}, ${f.hits} of ${f.rounds} rounds`}
+            onClick={() => onSelect?.(key)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" && e.key !== " ") return;
+              e.preventDefault();
+              onSelect?.(key);
+            }}
+          >
+            <circle r={unit * 4} className="pin-target" />
+            {f.aim && (
+              <line x2={f.aim[0] * unit * 5} y2={f.aim[1] * unit * 5} className="pin-aim" strokeWidth={unit * 0.6} />
+            )}
+            <circle r={unit * (key === selected ? 2.7 : 2.1)} className="pin-dot" strokeWidth={unit * 0.4} />
+            <text textAnchor="middle" dominantBaseline="central" fontSize={unit * 2.4}>
+              {rank}
+            </text>
+          </g>
+        ))}
+      </svg>
+      <figcaption>
+        <span className="heat-key" aria-hidden="true" />
+        {heatLabel}, from 1 round (light) to {most} (dark)
+      </figcaption>
+    </figure>
+  );
+}

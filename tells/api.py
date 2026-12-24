@@ -2,13 +2,16 @@ from functools import lru_cache
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.staticfiles import StaticFiles
 
 from tells import scout
 from tells.abilities import KINDS
+from tells.config import ROOT
 from tells.maps import describe_map
 from tells.store import connect
 
 app = FastAPI(title="Tells")
+SITE = ROOT / "web" / "dist"
 Side = Literal["attacker", "defender"]
 
 
@@ -67,6 +70,11 @@ def get_choices(con: Con, chosen: Chosen):
     return scout.choices(con, chosen)
 
 
+@app.get("/api/sample")
+def get_sample(con: Con, chosen: Chosen):
+    return {"sample": scout.sample(con, chosen)}
+
+
 @app.get("/api/utility")
 def get_utility(con: Con, chosen: Chosen, kind: Annotated[list[str], Query()] = ("placeable",),
                 ability: str | None = None, least: Annotated[int, Query(ge=1, le=200)] = 10):
@@ -85,3 +93,7 @@ def get_operator(con: Con, chosen: Chosen, weapon: str = "Operator"):
 @app.get("/api/evidence")
 def get_evidence(con: Con, chosen: Chosen, ability: str, cx: int, cy: int):
     return scout.evidence(con, chosen, ability, (cx, cy))
+
+
+if SITE.exists():
+    app.mount("/", StaticFiles(directory=SITE, html=True), name="site")

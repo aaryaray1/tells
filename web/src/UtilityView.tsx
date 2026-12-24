@@ -1,0 +1,150 @@
+import { useEffect, useState } from "react";
+import { apiUrl, useApi } from "./api";
+import type { EvidenceRow, Finding, MapShape, Utility } from "./api";
+import { Board } from "./Board";
+import { capital, castTime, findingKey, percent, plural, sideName } from "./format";
+
+const KIND_NAMES: Record<string, string> = {
+  placeable: "Traps and placeables",
+  recon: "Recon",
+  smoke: "Smokes",
+  stall: "Stall",
+  flash: "Flashes",
+};
+const SHORT_LIST = 6;
+
+type Filters = Record<string, string | undefined>;
+
+export function HabitBar({ finding: f }: { finding: Finding }) {
+  return (
+    <div
+      className="habit-bar"
+      role="img"
+      aria-label={`Seen in ${percent(f.rate)} of rounds, expect ${percent(f.expected)} next match, others do it in ${percent(f.others)}`}
+    >
+      <span className="bar-seen" style={{ width: percent(f.rate) }} />
+      <span className="bar-expected" style={{ width: percent(f.expected) }} />
+      <span className="bar-others" style={{ left: percent(f.others) }} />
+    </div>
+  );
+}
+
+function Evidence({ finding: f, filters }: { finding: Finding; filters: Filters }) {
+  const url = apiUrl("evidence", {
+    ...filters, side: f.side, player: f.player, agent: f.agent, ability: f.ability, cx: f.cell[0], cy: f.cell[1],
+  });
+  const { data, error } = useApi<EvidenceRow[]>(url);
+  if (error) return <p className="note">The rounds didn't load. {error}. Pick the habit again to retry.</p>;
+  if (!data) return <p className="note">Loading rounds</p>;
+  return (
+    <table className="evidence">
+      <caption>
+        {data.length < f.hits ? `Latest ${data.length} of ${f.hits} rounds` : `All ${plural(f.hits, "round")}`} behind this habit
+      </caption>
+      <thead>
+        <tr><th>Date</th><th>Against</th><th>Map, round</th><th>Cast</th><th>Result</th></tr>
+      </thead>
+      <tbody>
+        {data.map((r) => (
+          <tr key={`${r.series}-${r.game}-${r.round}`}>
+            <td>{r.date}</td>
+            <td>{r.opponent ?? "Unknown"}</td>
+            <td>{r.game}, {r.round}</td>
+            <td>{r.time}s</td>
+            <td>{r.won ? "Won" : "Lost"}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function HabitRow(props: { finding: Finding; rank: number; open: boolean; onSelect: () => void; filters: Filters }) {
+  const { finding: f, rank, open, onSelect, filters } = props;
+  return (
+    <li className={open ? "habit is-open" : "habit"} id={`habit-${rank}`}>
+      <button type="button" className="habit-head" aria-expanded={open} onClick={onSelect}>
+        <span className="habit-rank">{rank}</span>
+        <span className="habit-text">
+          <strong>{f.name}</strong> casts {f.abilityName} from here in {f.hits} of {f.rounds} {sideName(f.side)} rounds
+          <small>{capital(f.agent)}, {plural(f.maps, "map")}, usually {castTime(f.time)}</small>
+        </span>
+        <span className="habit-expect">
+          <b>{percent(f.expected)}</b>
+          <small>expect next</small>
+        </span>
+        <HabitBar finding={f} />
+      </button>
+      {open && (
+        <div className="habit-more">
+          <p>
+            Seen in {percent(f.rate)} of rounds. The true rate is likely {percent(f.low)} to {percent(f.high)}. Other {capital(f.agent)} players
+            cast it from this area in {percent(f.others)} of rounds.
+          </p>
+          <Evidence finding={f} filters={filters} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+export function UtilityView({ filters, kinds, shape, kind, onKind }: {
+  filters: Filters; kinds: string[]; shape: MapShape; kind: string; onKind: (kind: string) => void;
+}) {
+  const url = apiUrl("utility", { ...filters, kind });
+  const { data, error } = useApi<Utility>(url);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  useEffect(() => { setSelected(null); setAll(false); }, [url]);
+
+  const tells = data?.findings.filter((f) => f.edge > 0) ?? [];
+  const shown = all ? tells : tells.slice(0, SHORT_LIST);
+  const pick = (key: string) => setSelected((now) => (now === key ? null : key));
+
+  return (
+    <>
+      <div className="switch" role="group" aria-label="Kind of utility">
+        {kinds.filter((k) => KIND_NAMES[k]).map((k) => (
+          <button key={k} type="button" aria-pressed={k === kind} onClick={() => onKind(k)}>{KIND_NAMES[k]}</button>
+        ))}
+      </div>
+      <div className="split">
+        <Board
+          shape={shape} heat={data?.heat ?? []} heatSize={data?.heatSize ?? 250} heatLabel="Rounds with a cast from here"
+          findings={shown} selected={selected} onSelect={pick}
+        />
+        <section aria-live="polite">
+          <h2>What to expect</h2>
+          <p className="key">
+            <span><i className="key-expected" />Expect next match</span>
+            <span><i className="key-seen" />Seen so far</span>
+            <span><i className="key-others" />Others on this agent</span>
+          </p>
+          {kind === "recon" && (
+            <p className="note">Recon spots barely carry over between matches, so treat these as history and not a forecast.</p>
+          )}
+          {error && <p className="note">The habits didn't load. {error}. Check that the Tells server is running.</p>}
+          {!data && !error && <p className="note">Counting rounds</p>}
+          {data && tells.length === 0 && (
+            <p className="note">
+              {data.sample.rounds === 0
+                ? "No rounds match these filters. Remove one to widen the search."
+                : `Nothing here stands out from other teams in ${plural(data.sample.rounds, "round")}. Try another kind of utility.`}
+            </p>
+          )}
+          <ol className="habits">
+            {shown.map((f, i) => {
+              const key = findingKey(f);
+              return <HabitRow key={key} finding={f} rank={i + 1} open={key === selected} onSelect={() => pick(key)} filters={filters} />;
+            })}
+          </ol>
+          {tells.length > SHORT_LIST && (
+            <button type="button" className="plain" onClick={() => setAll(!all)}>
+              {all ? "Show the strongest only" : `Show all ${tells.length}`}
+            </button>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
