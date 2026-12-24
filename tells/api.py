@@ -1,0 +1,87 @@
+from functools import lru_cache
+from typing import Annotated, Literal
+
+from fastapi import Depends, FastAPI, HTTPException, Query
+
+from tells import scout
+from tells.abilities import KINDS
+from tells.maps import describe_map
+from tells.store import connect
+
+app = FastAPI(title="Tells")
+Side = Literal["attacker", "defender"]
+
+
+@lru_cache(maxsize=1)
+def database():
+    return connect()
+
+
+def cursor():
+    con = database().cursor()
+    try:
+        yield con
+    finally:
+        con.close()
+
+
+@lru_cache(maxsize=1)
+def all_options():
+    with database().cursor() as con:
+        return scout.options(con)
+
+
+@lru_cache(maxsize=32)
+def drawn_map(name):
+    with database().cursor() as con:
+        return describe_map(con, name)
+
+
+def known_map(name):
+    if name not in {m["map"] for m in all_options()["maps"]}:
+        raise HTTPException(404, "Unknown map")
+    return name
+
+
+def filters(team: str, map: str, side: Side | None = None, player: str | None = None,
+            agent: str | None = None, patch: str | None = None, composition: str | None = None):
+    return scout.Filters(team, known_map(map), side, player, agent, patch, composition)
+
+
+Con = Annotated[object, Depends(cursor)]
+Chosen = Annotated[scout.Filters, Depends(filters)]
+
+
+@app.get("/api/options")
+def get_options():
+    return all_options()
+
+
+@app.get("/api/maps/{name}")
+def get_map(name: str):
+    return drawn_map(known_map(name))
+
+
+@app.get("/api/choices")
+def get_choices(con: Con, chosen: Chosen):
+    return scout.choices(con, chosen)
+
+
+@app.get("/api/utility")
+def get_utility(con: Con, chosen: Chosen, kind: Annotated[list[str], Query()] = ("placeable",),
+                ability: str | None = None, least: Annotated[int, Query(ge=1, le=200)] = 10):
+    if not set(kind) <= set(KINDS):
+        raise HTTPException(422, "Unknown kind of utility")
+    return scout.utility(con, chosen, tuple(kind), ability, least)
+
+
+@app.get("/api/operator")
+def get_operator(con: Con, chosen: Chosen, weapon: str = "Operator"):
+    if weapon not in scout.WEAPONS:
+        raise HTTPException(422, "Unknown weapon")
+    return scout.operator(con, chosen, weapon)
+
+
+@app.get("/api/evidence")
+def get_evidence(con: Con, chosen: Chosen, ability: str, cx: int, cy: int):
+    return scout.evidence(con, chosen, ability, (cx, cy))

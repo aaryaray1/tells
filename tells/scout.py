@@ -1,0 +1,218 @@
+from dataclasses import dataclass, field
+
+from tells.abilities import KINDS, describe
+from tells.habits import Habit
+
+CELL = 1000
+PHASES = ((0, 20), (20, 40), (40, 140))
+SNIPERS = ("Operator", "Outlaw", "Marshal")
+WEAPONS = (*SNIPERS, "Odin")
+FORWARD_SHARE = 0.35
+MIN_MAP_ROUNDS = 200
+ROUND_KEY = "series, session, game, round"
+COLUMNS = ("team", "map", "side", "player", "agent", "patch", "composition")
+
+
+@dataclass(frozen=True)
+class Filters:
+    team: str
+    map: str
+    side: str | None = None
+    player: str | None = None
+    agent: str | None = None
+    patch: str | None = None
+    composition: str | None = None
+
+    def where(self, skip=()):
+        used = {c: getattr(self, c) for c in COLUMNS if c not in skip and getattr(self, c) is not None}
+        return " and ".join(f"{c} = ${c}" for c in used), used
+
+
+@dataclass
+class Finding:
+    player: str
+    name: str
+    agent: str
+    side: str
+    ability: str
+    x: float
+    y: float
+    aim: tuple | None
+    time: float
+    cell: tuple
+    habit: Habit
+    kind: str = field(default="other")
+
+    def as_dict(self):
+        low, high = self.habit.interval
+        return {
+            "player": self.player, "name": self.name, "agent": self.agent, "side": self.side,
+            "ability": self.ability, "abilityName": describe(self.ability).name, "kind": self.kind,
+            "x": round(self.x), "y": round(self.y), "aim": self.aim, "time": round(self.time, 1),
+            "cell": self.cell, "hits": self.habit.hits, "rounds": self.habit.rounds,
+            "maps": self.habit.matches, "rate": self.habit.rate, "low": low, "high": high,
+            "others": self.habit.league_rate, "expected": self.habit.expected, "edge": self.habit.edge,
+        }
+
+
+def rows(con, query, params):
+    cursor = con.execute(query, params)
+    names = [c[0] for c in cursor.description]
+    return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+
+
+def options(con):
+    teams = rows(con, """
+        select p.team as id, t.name, count(distinct (p.series, p.session, p.game, p.round)) as rounds,
+               list(distinct p.map order by p.map) as maps, max(p.began)::date::varchar as latest
+        from player_rounds p join teams t using (team) group by all order by t.name""", {})
+    maps = rows(con, "select map, count(*) as rounds from round_info group by all having count(*) >= $least"
+                     " order by map", {"least": MIN_MAP_ROUNDS})
+    return {"teams": teams, "maps": maps, "kinds": list(KINDS), "weapons": list(WEAPONS)}
+
+
+def choices(con, filters):
+    """Lists what each other filter can still be set to for this team and map."""
+    out = {}
+    for column in ("player", "agent", "patch", "composition"):
+        where, params = filters.where(skip=("player", "agent", "patch", "composition"))
+        label = "any_value(name)" if column == "player" else column
+        out[column] = rows(con, f"""
+            select {column} as id, {label} as name, count(distinct (series, session, game, round)) as rounds
+            from player_rounds where {where} and {column} is not null
+            group by {column} order by rounds desc""", params)
+    return out
+
+
+def sample(con, filters):
+    where, params = filters.where()
+    return rows(con, f"""
+        select count(distinct ({ROUND_KEY})) as rounds, count(distinct (series, session, game)) as maps,
+               min(began)::date::varchar as first, max(began)::date::varchar as last
+        from player_rounds where {where}""", params)[0]
+
+
+UTILITY = """
+with mine as (select * from player_rounds where {where}),
+chances as (select player, any_value(name) as name, agent, side, count(*) as rounds,
+                   count(distinct (series, session, game)) as maps from mine group by player, agent, side),
+used as (select m.player, m.agent, m.side, c.ability, c.kind, floor(c.x / $cell)::int as cx,
+                floor(c.y / $cell)::int as cy, avg(c.x) as x, avg(c.y) as y, avg(c.vx) as vx, avg(c.vy) as vy,
+                median(c.t) as time, count(distinct ({key})) as hits
+         from mine m join casts c using ({key}, player)
+         where c.x is not null and c.kind = any($kinds) and ($ability is null or c.ability = $ability)
+         group by all),
+peers as (select agent, side, count(*) as rounds from player_rounds
+          where map = $map and team <> $team group by all),
+peer_hits as (select p.agent, p.side, c.ability, floor(c.x / $cell)::int as cx, floor(c.y / $cell)::int as cy,
+                     count(distinct ({key}, p.player)) as hits
+              from player_rounds p join casts c using ({key}, player)
+              where p.map = $map and p.team <> $team and c.x is not null and c.kind = any($kinds)
+              group by all)
+select u.*, c.name, c.rounds, c.maps, coalesce(h.hits / nullif(p.rounds, 0), 0) as others
+from used u join chances c using (player, agent, side)
+left join peers p using (agent, side)
+left join peer_hits h using (agent, side, ability, cx, cy)
+where c.rounds >= $least
+"""
+
+HEAT = """
+select floor(c.x / $size)::int as cx, floor(c.y / $size)::int as cy, count(distinct ({key})) as rounds
+from player_rounds join casts c using ({key}, player)
+where {where} and c.x is not null and c.kind = any($kinds) and ($ability is null or c.ability = $ability)
+group by all
+"""
+
+
+def aim_of(row):
+    if row["vx"] is None or row["vy"] is None:
+        return None
+    length = (row["vx"] ** 2 + row["vy"] ** 2) ** 0.5
+    return (round(row["vx"] / length, 2), round(row["vy"] / length, 2)) if length >= 0.6 else None
+
+
+def utility(con, filters, kinds=("placeable",), ability=None, least=10, size=250, limit=40):
+    where, params = filters.where()
+    shared = params | {"kinds": list(kinds), "ability": ability}
+    found = rows(con, UTILITY.format(where=where, key=ROUND_KEY),
+                 shared | {"team": filters.team, "map": filters.map, "cell": CELL, "least": least})
+    findings = [Finding(
+        r["player"], r["name"], r["agent"], r["side"], r["ability"], r["x"], r["y"], aim_of(r), r["time"],
+        (r["cx"], r["cy"]), Habit(r["hits"], r["rounds"], r["maps"], min(1.0, r["others"])), r["kind"],
+    ) for r in found]
+    findings.sort(key=lambda f: (f.habit.edge, f.habit.rounds), reverse=True)
+    heat = rows(con, HEAT.format(where=where, key=ROUND_KEY), shared | {"size": size})
+    return {"sample": sample(con, filters), "findings": [f.as_dict() for f in findings[:limit]],
+            "heat": heat, "heatSize": size}
+
+
+OPERATOR = """
+with mine as (select * from player_rounds where {where}),
+held as (select * from mine where weapon = $weapon),
+territory as (
+    select floor(p.x / $cell)::int as cx, floor(p.y / $cell)::int as cy,
+           avg((r.side = 'attacker')::int) as attackers, count(*) as seen
+    from positions p join player_rounds r using ({key}, player)
+    where r.map = $map and p.t between 0 and 20 group by all),
+spots as (
+    select h.player, h.side, {key}, p.t, p.x, p.y,
+           coalesce(z.attackers >= $forward and z.seen >= 50, false) as ahead
+    from held h join positions p using ({key}, player)
+    left join territory z on z.cx = floor(p.x / $cell)::int and z.cy = floor(p.y / $cell)::int
+    where p.t between 0 and 140)
+"""
+
+
+def phase_case():
+    parts = " ".join(f"when t < {high} then {i}" for i, (_, high) in enumerate(PHASES))
+    return f"case {parts} else {len(PHASES) - 1} end"
+
+
+def operator(con, filters, weapon="Operator", size=250):
+    where, params = filters.where()
+    base = OPERATOR.format(where=where, key=ROUND_KEY)
+    shared = params | {"weapon": weapon, "map": filters.map, "cell": CELL, "forward": FORWARD_SHARE}
+    holders = rows(con, f"""
+        select player, any_value(name) as name, agent, side, count(*) as rounds, avg(won::int) as won,
+               count(distinct (series, session, game)) as maps
+        from player_rounds where {where} and weapon = $weapon group by player, agent, side
+        order by rounds desc""", params | {"weapon": weapon})
+    phases = rows(con, base + f"""
+        , each as (select player, side, {ROUND_KEY}, {phase_case()} as phase,
+                          count(*) filter (ahead) >= 2 as forward from spots group by all)
+        select player, side, phase, count(*) as rounds, count(*) filter (forward) as forward
+        from each group by all order by player, side, phase""", shared)
+    heat = rows(con, base + f"""
+        select {phase_case()} as phase, floor(x / $size)::int as cx, floor(y / $size)::int as cy,
+               count(distinct ({ROUND_KEY})) as rounds
+        from spots group by all""", shared | {"size": size})
+    return {"sample": sample(con, filters), "holders": holders, "phases": phases, "heat": heat,
+            "heatSize": size, "phaseBounds": PHASES, "carry": carry(con, filters, weapon)}
+
+
+def carry(con, filters, weapon):
+    where, params = filters.where()
+    return rows(con, f"""
+        with team_rounds as (select series, session, game, round,
+                                    count(*) filter (weapon = $weapon) as guns,
+                                    any_value(player) filter (weapon = $weapon) as holder
+                             from player_rounds where {where} group by all),
+        held as (select * from team_rounds where guns > 0),
+        games as (select series, session, game, count(distinct holder) as holders from held group by all)
+        select (select count(*) from team_rounds) as rounds, (select count(*) from held) as held,
+               (select count(*) from games) as games,
+               (select count(*) from games where holders > 1) as shared_games""",
+                params | {"weapon": weapon})[0]
+
+
+def evidence(con, filters, ability, cell, limit=60):
+    where, params = filters.where()
+    return rows(con, f"""
+        select series, game, round, any_value(began)::date::varchar as date, any_value(event) as event,
+               (select any_value(t.name) from teams t where t.team = any_value(opponent)) as opponent,
+               any_value(won) as won, round(min(c.t), 1) as time
+        from player_rounds join casts c using ({ROUND_KEY}, player)
+        where {where} and c.ability = $ability
+          and floor(c.x / $cell)::int = $cx and floor(c.y / $cell)::int = $cy
+        group by {ROUND_KEY} order by date desc, game, round limit $limit""",
+                params | {"ability": ability, "cell": CELL, "cx": cell[0], "cy": cell[1], "limit": limit})

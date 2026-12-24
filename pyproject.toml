@@ -5,6 +5,7 @@ description = "VALORANT scouting that shows which opponent habits actually predi
 requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
+    "contourpy>=1.3",
     "duckdb>=2.0",
     "fastapi>=0.168",
     "numpy>=2.5",
@@ -12,6 +13,7 @@ dependencies = [
     "pandas>=3.1",
     "pyarrow>=27.0",
     "scikit-learn>=1.10",
+    "scipy>=1.18",
     "uvicorn>=0.58",
     "zstandard>=0.26",
 ]
