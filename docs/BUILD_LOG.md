@@ -34,5 +34,19 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 - Squared error against later rates, placeables: raw rate 0.0458, league average 0.0665, blend of both 0.0338.
 - Operator positions did not hold up, but only 37 habits had enough rounds to test.
 
+**Corrected results** (all 857 matches, substitutes handled; these replace the prototype numbers)
+- Valid sessions: 3,966 of 3,966 team scores and 19,874 of 19,879 player kill totals equal the official ones. 40,595 rounds in the database.
+- The prototype's league average included later matches. The backtest now uses one calendar cutoff, 2026-02-26, and nothing after it.
+- Placeables, 435 habits from 63 players: seen in 70%+ of rounds, later 63%. Seen in 50-70%, later 44%. Seen in 30-50%, later 29%.
+- Placeables, squared error on later rates: raw 0.0452, league 0.0487, blend 0.0326. That is 28% below raw (95% interval 21-35%, resampling players).
+- Recon is the exception: the league average alone (0.0297) beats the blend (0.0364). Where a player scouts from says little about that player.
+- Operator: 12 habits with enough rounds. Too few to conclude anything.
+
+**Also went wrong**
+- Claude read a finished waiting loop as a finished rebuild and ran the backtest on half-written tables. It was caught by a missing file error and run again.
+
+**Handoffs, continued**
+- Junie, task 02: habit statistics accepted unchanged. It found a case the spec had missed, zero rounds with zero weight, and made it an error.
+
 **In my words**
 
