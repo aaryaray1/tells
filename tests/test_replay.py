@@ -1,0 +1,151 @@
+from datetime import UTC, datetime
+
+import pytest
+
+from tells.extract import round_rows, usable
+from tells.replay import Replay, primary_weapon, replays
+
+
+def stamp(t):
+    return datetime.fromtimestamp(1_700_000_000 + t, UTC).isoformat()
+
+
+def player(who, team, x=0.0, y=0.0):
+    return {
+        "id": who, "name": who, "position": {"x": x, "y": y}, "character": {"id": "jett"},
+        "inventory": {"items": [{"name": "Classic"}, {"name": "Operator"}]}, "abilities": [],
+        "money": 100, "loadoutValue": 4700, "currentArmor": 50,
+    }
+
+
+def full_state():
+    teams = [
+        {"id": team, "side": side, "score": 0, "players": [player(f"{team}{i}", team) for i in range(5)]}
+        for team, side in (("A", "attacker"), ("B", "defender"))
+    ]
+    bounds = {"min": {"x": 0, "y": 0}, "max": {"x": 1, "y": 1}}
+    return {"games": [{"id": "g1", "map": {"name": "ascent", "bounds": bounds}, "teams": teams}]}
+
+
+class Feed:
+    def __init__(self):
+        self.replay, self.n = Replay(), 0
+
+    def send(self, t, kind, actor=None, target=None, state=None, full=False):
+        self.n += 1
+        event = {"id": f"e{self.n}", "type": kind, "actor": actor, "target": target,
+                 "seriesState": state, "includesFullState": full}
+        self.replay.feed({"occurredAt": stamp(t), "events": [event]})
+
+    def round(self, number, t, undo=False):
+        kind = "game-!started-round" if undo else "game-started-round"
+        self.send(t, kind, {"id": "g1"}, {"id": f"r{number}", "state": {"sequenceNumber": number}})
+
+    def live(self, t):
+        self.send(t, "round-ended-freezetime", state=full_state(), full=True)
+
+    def kill(self, t, killer="A0", victim="B0", undo=False):
+        actor = {"id": killer, "state": {"game": {"position": {"x": 1.0, "y": 2.0}}},
+                 "stateDelta": {"game": {"weaponKills": {"operator": 1}}}}
+        target = {"id": victim, "state": {"game": {"position": {"x": 3.0, "y": 4.0}}}}
+        self.send(t, "player-!killed-player" if undo else "player-killed-player", actor, target)
+
+    def cast(self, t, undo=False):
+        actor = {"id": "A0", "state": {"game": {"position": {"x": 5.0, "y": 6.0}}}}
+        self.send(t, "player-!used-ability" if undo else "player-used-ability", actor, {"id": "updraft"})
+
+    def move(self, t, who, x):
+        state = {"games": [{"id": "g1", "teams": [{"players": [{"id": who, "position": {"x": x, "y": 0.0}}]}]}]}
+        self.send(t, "game-set-gameClock", state=state)
+
+    def win(self, t, team="A"):
+        self.send(t, "team-won-round", {"id": team, "state": {"round": {"winType": "opponentEliminated"}}})
+
+
+@pytest.fixture
+def feed():
+    f = Feed()
+    f.send(0, "series-started-game", target={"id": "g1"})
+    f.round(1, 1)
+    f.live(30)
+    return f
+
+
+def test_times_are_measured_from_barrier_drop(feed):
+    feed.kill(42)
+    feed.win(50)
+    r = feed.replay.rounds[("g1", 1)]
+    rows = round_rows(r, {})
+    assert usable(r)
+    assert rows["kills"][0]["t"] == pytest.approx(12)
+    assert rows["kills"][0]["weapon"] == "operator"
+    assert rows["rounds"][0]["length"] == pytest.approx(20)
+    assert (rows["rounds"][0]["attack"], rows["rounds"][0]["defense"]) == ("A", "B")
+
+
+def test_rolled_back_round_keeps_only_the_replay(feed):
+    feed.kill(40)
+    feed.round(1, 45, undo=True)
+    feed.round(1, 60)
+    feed.live(90)
+    feed.kill(95, "B1", "A1")
+    feed.win(99, "B")
+    kills = feed.replay.rounds[("g1", 1)].kills
+    assert [k["killer"] for k in kills] == ["B1"]
+
+
+def test_undoing_a_later_round_returns_to_the_previous_one(feed):
+    feed.win(50)
+    feed.round(2, 57)
+    feed.round(2, 58, undo=True)
+    assert set(feed.replay.rounds) == {("g1", 1)}
+    assert feed.replay.round.number == 1
+
+
+def test_rolled_back_game_disappears(feed):
+    feed.win(50)
+    feed.send(60, "series-!started-game", target={"id": "g1"})
+    assert not feed.replay.rounds and not feed.replay.games
+
+
+def test_single_kill_and_cast_can_be_undone(feed):
+    feed.kill(40)
+    feed.kill(40, undo=True)
+    feed.cast(41)
+    feed.cast(42)
+    feed.cast(42, undo=True)
+    r = feed.replay.round
+    assert r.kills == [] and "B0" not in r.dead
+    assert len(r.casts) == 1
+
+
+def test_positions_skip_repeats_dead_players_and_finished_rounds(feed):
+    start = len(feed.replay.round.positions)
+    feed.move(31, "B0", 10.0)
+    feed.move(32, "B0", 10.0)
+    feed.kill(33)
+    feed.move(34, "B0", 20.0)
+    feed.win(35)
+    feed.move(36, "B1", 30.0)
+    assert start == 10
+    assert len(feed.replay.round.positions) == 11
+
+
+def test_round_without_a_winner_is_not_usable(feed):
+    assert not usable(feed.replay.round)
+
+
+def test_primary_weapon_prefers_the_rifle_slot():
+    assert primary_weapon(["Melee", "Classic", "Operator", "heavyShield"]) == "Operator"
+    assert primary_weapon(["Melee", "Ghost"]) == "Ghost"
+    assert primary_weapon(["Melee"]) is None
+
+
+def test_each_feed_session_gets_its_own_replay():
+    def envelope(kind, game="g1"):
+        event = {"id": "e", "type": kind, "target": {"id": game}, "seriesState": None}
+        return {"occurredAt": stamp(0), "events": [event]}
+
+    feed = [envelope("grid-started-feed"), envelope("series-started-game"),
+            envelope("grid-started-feed"), envelope("series-started-game", "g2")]
+    assert [r.game for r in replays(feed)] == ["g1", "g2"]

@@ -1,0 +1,19 @@
+# Hackathon match data is licensed and must never be committed
+stl-hackathon-2026-grid-starter/
+.cache/
+*.zst
+*.jsonl
+*.parquet
+*.sqlite
+*.duckdb
+
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+dist/
+.env
+.env.*
+footage/
+*.mp4
