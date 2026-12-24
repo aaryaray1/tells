@@ -141,9 +141,12 @@ def test_inactive_substitutes_do_not_cost_us_the_round(feed):
     state["games"][0]["teams"][0]["players"].append(player("A5", "A") | {"participationStatus": "inactive"})
     feed.round(2, 57)
     feed.send(80, "round-ended-freezetime", state=state, full=True)
+    feed.move(85, "A5", 50.0)
     feed.win(90)
-    assert usable(feed.replay.round)
-    assert "A5" not in {p["player"] for p in feed.replay.round.players}
+    r = feed.replay.round
+    assert usable(r)
+    assert "A5" not in {p["player"] for p in r.players}
+    assert "A5" not in {p["player"] for p in r.positions}
 
 
 def test_undoing_an_item_event_removes_that_item(feed):

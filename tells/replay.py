@@ -237,11 +237,12 @@ class Replay:
         r = self.round
         if not r or r.live is None or r.ended is not None:
             return
+        active = {p["player"] for p in r.players}
         for team in (self._current(state) or {}).get("teams") or []:
             for player in team.get("players") or []:
                 spot = xy(player)
                 who = player["id"]
-                if spot[0] is None or who in r.dead or r.last_xy.get(who) == spot:
+                if spot[0] is None or who not in active or who in r.dead or r.last_xy.get(who) == spot:
                     continue
                 r.last_xy[who] = spot
                 r.positions.append({"at": now, "player": who, "x": spot[0], "y": spot[1]})
