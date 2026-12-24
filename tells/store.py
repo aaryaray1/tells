@@ -23,15 +23,15 @@ select r.series, r.session, r.game, r.round, m.map, m.patch, m.began, m.event, r
 from raw_rounds r join matches m using (series, session, game);
 
 create table player_rounds as
-select p.series, p.session, p.game, p.round, p.player, p.name, p.team, p.side, c.name as agent,
+select p.series, p.session, p.game, p.round, p.player, p.name, p.team, p.side, coalesce(c.name, p.agent) as agent,
        p.weapon, p.armor, p.loadout, p.x, p.y, i.map, i.patch, i.began, i.event,
        case when p.team = i.attack then i.defense else i.attack end as opponent,
        p.team = i.winner as won,
-       string_agg(c.name, ', ') over lineup as composition
+       string_agg(coalesce(c.name, p.agent, 'unknown'), ', ') over lineup as composition
 from raw_players p
 join round_info i using (series, session, game, round)
 left join meta_characters c on c.character_id = p.agent
-window lineup as (partition by p.series, p.session, p.game, p.round, p.team order by c.name
+window lineup as (partition by p.series, p.session, p.game, p.round, p.team order by coalesce(c.name, p.agent)
                   rows between unbounded preceding and unbounded following);
 
 create table casts as
@@ -51,20 +51,24 @@ create table teams as select team_id as team, name from meta_teams;
 """
 
 
+def quoted(path):
+    return "'" + path.as_posix().replace("'", "''") + "'"
+
+
 def connect(read_only=True):
     return duckdb.connect(str(DB_PATH), read_only=read_only)
 
 
 def build(con, tables_dir, data_dir):
     for name in SOURCE_TABLES:
-        files = (tables_dir / name / "*.parquet").as_posix()
-        con.execute(f"create view raw_{name} as select * from read_parquet('{files}', union_by_name=true)")
+        files = quoted(tables_dir / name / "*.parquet")
+        con.execute(f"create view raw_{name} as select * from read_parquet({files}, union_by_name=true)")
     for name in ("games", "teams", "characters"):
-        source = (data_dir / "meta" / f"{name}.csv").as_posix()
-        con.execute(f"create view meta_{name} as select * from read_csv('{source}', all_varchar=true)"
+        source = quoted(data_dir / "meta" / f"{name}.csv")
+        con.execute(f"create view meta_{name} as select * from read_csv({source}, all_varchar=true)"
                     " where title = 'val'")
-    index = (data_dir / "val" / "series.csv").as_posix()
-    con.execute(f"create view meta_series as select * from read_csv('{index}', all_varchar=true)")
+    index = quoted(data_dir / "val" / "series.csv")
+    con.execute(f"create view meta_series as select * from read_csv({index}, all_varchar=true)")
     kinds = pd.DataFrame([(key, a.kind) for key, a in CATALOGUE.items()], columns=["ability", "kind"])
     con.register("abilities", kinds)
     con.execute(SCHEMA)

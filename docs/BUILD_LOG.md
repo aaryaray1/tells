@@ -48,5 +48,10 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 **Handoffs, continued**
 - Junie, task 02: habit statistics accepted unchanged. It found a case the spec had missed, zero rounds with zero weight, and made it an error.
 
+- Junie, task 03: 13 passing tests plus 7 written to fail, each proving a real flaw in Claude's code. Three let later matches influence the backtest. All 7 are fixed and now pass, 92 tests in total.
+- After those fixes the placeables result held: 430 habits from 62 players, blend 0.0326 against raw 0.0453, 28% lower (22-35%).
+
+**Site prediction, corrected data:** first 10 seconds 66.4%, nearest site 56.5%, map's most common site 48.3%, team's favourite site 46.8%. n = 8,254 planted rounds. Still a prototype script outside the repo.
+
 **In my words**
 
