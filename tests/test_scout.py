@@ -36,11 +36,11 @@ def db():
 
 def add_round(con, number, *, player="p", team="A", side="defender", agent="Cypher",
               weapon="Operator", map_name="Map", patch="1", composition="Cypher",
-              series="series", session="session", game=1):
+              series="series", session="session", game=1, event="Event"):
     key = (series, session, game, number, player)
     con.execute("insert into player_rounds values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [*key, player, team, side, agent, weapon, map_name, patch, "2026-01-01",
-                 "Event", "B", True, composition])
+                 event, "B", True, composition])
     return key
 
 
@@ -106,13 +106,23 @@ def test_others_excludes_own_team_and_other_agents_sides_and_maps(db):
             add_cast(db, key)
         if number == 10:
             add_cast(db, key, t=7)
-    for number, changes in enumerate(({"agent": "Killjoy"}, {"side": "attacker"}, {"map_name": "Other"}), 20):
+    for number, changes in enumerate(({"agent": "Killjoy"}, {"side": "attacker"}, {"map_name": "Other"},
+                                 {"event": "Game Changers NA"}), 20):
         for offset in range(3):
             add_cast(db, add_round(db, number * 10 + offset, player=f"decoy{number}", team="B", **changes))
-    finding = utility(db, Filters("A", "Map", player="p"), least=1)["findings"][0]
+    finding = utility(db, Filters("A", "Map", player="p"), least=1, least_peers=3)["findings"][0]
     assert (finding["hits"], finding["rounds"], finding["maps"]) == (1, 1, 1)
+    assert finding["peers"] == {"hits": 2, "rounds": 3, "maps": 1}
     assert finding["others"] == pytest.approx(2 / 3)
     assert finding["expected"] == pytest.approx((1 + 12 * (2 / 3)) / 13)
+
+
+def test_too_few_peers_give_no_forecast(db):
+    add_cast(db, add_round(db, 1))
+    add_cast(db, add_round(db, 2, player="peer", team="B"))
+    result = utility(db, Filters("A", "Map"), least=1, least_peers=2)
+    assert [result["findings"][0][k] for k in ("others", "expected", "edge")] == [None, None, None]
+    assert (result["findings"][0]["hits"], result["uncompared"]) == (1, 1)
 
 
 @pytest.mark.parametrize("column", ["team", "map_name", "side", "player", "agent", "patch", "composition"])

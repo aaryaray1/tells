@@ -79,7 +79,7 @@ function HabitRow(props: { finding: Finding; rank: number; open: boolean; onSele
         <div className="habit-more">
           <p>
             Seen in {percent(f.rate)} of rounds. The true rate is likely {percent(f.low)} to {percent(f.high)}. Other {capital(f.agent)} players
-            cast it from this area in {percent(f.others)} of rounds.
+            in the same league cast it from this area in {percent(f.others)} of rounds ({f.peers.hits} of {f.peers.rounds}, over {plural(f.peers.maps, "map")}).
           </p>
           <Evidence finding={f} filters={filters} />
         </div>
@@ -97,7 +97,7 @@ export function UtilityView({ filters, kinds, shape, kind, onKind }: {
   const [all, setAll] = useState(false);
   useEffect(() => { setSelected(null); setAll(false); }, [url]);
 
-  const tells = data?.findings.filter((f) => f.edge > 0) ?? [];
+  const tells = data?.findings.filter((f): f is Finding => f.edge !== null && f.edge > 0) ?? [];
   const shown = all ? tells : tells.slice(0, SHORT_LIST);
   const pick = (key: string) => setSelected((now) => (now === key ? null : key));
 
@@ -130,6 +130,12 @@ export function UtilityView({ filters, kinds, shape, kind, onKind }: {
               {data.sample.rounds === 0
                 ? "No rounds match these filters. Remove one to widen the search."
                 : `Nothing here stands out from other teams in ${plural(data.sample.rounds, "round")}. Try another kind of utility.`}
+            </p>
+          )}
+          {data && data.uncompared > 0 && (
+            <p className="note">
+              {plural(data.uncompared, "player and agent pairing")} left out. Other teams in this league played fewer
+              than {data.leastPeers} rounds on that agent and side here, too few to compare with.
             </p>
           )}
           <ol className="habits">

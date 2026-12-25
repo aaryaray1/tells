@@ -6,18 +6,19 @@ import pandas as pd
 from tells.habits import expected_rate
 from tells.store import connect
 
-SETUP = "player, agent, map, side, ability"
+SETUP = "player, league, agent, map, side, ability"
+PEERS = "league, agent, map, side, ability"
 LEAGUE = "case when event like 'Game Changers%' then 'Game Changers' else 'VCT' end"
 BANDS = ((0.3, 0.5), (0.5, 0.7), (0.7, 1.01))
 
 CHANCES = {
-    "utility": """
-        select p.series, p.session, p.game, p.round, p.player, p.agent, p.map, p.side, p.began, a.ability
+    "utility": f"""
+        select p.series, p.session, p.game, p.round, p.player, {LEAGUE} as league, p.agent, p.map, p.side, p.began, a.ability
         from player_rounds p
         join (select agent, ability from player_rounds join casts using (series, session, game, round, player)
               where kind = $kind and began < $cut group by all having count(*) >= 200) a using (agent)""",
-    "operator": """
-        select series, session, game, round, player, 'any' as agent, map, side, began, 'operator' as ability
+    "operator": f"""
+        select series, session, game, round, player, {LEAGUE} as league, 'any' as agent, map, side, began, 'operator' as ability
         from player_rounds where weapon = 'Operator' and $kind = 'operator'""",
 }
 EVENTS = {
@@ -40,13 +41,13 @@ rounds as (select {setup}, count(*) filter (not later) as n0, count(*) filter (l
            from split group by all),
 hits as (select {setup}, cx, cy, count(*) filter (not later) as k0, count(*) filter (later) as k1
          from split join events using (series, session, game, round, player, ability) group by all),
-league_rounds as (select agent, map, side, ability, sum(n0) as n from rounds group by all),
-league_hits as (select agent, map, side, ability, cx, cy, sum(k0) as k from hits group by all)
+league_rounds as (select {peers}, sum(n0) as n from rounds group by all),
+league_hits as (select {peers}, cx, cy, sum(k0) as k from hits group by all)
 select {setup}, cx, cy, coalesce(h.k0, 0) as k0, coalesce(h.k1, 0) as k1, r.n0, r.n1,
        (lh.k - coalesce(h.k0, 0)) / nullif(lr.n - r.n0, 0) as others
 from rounds r
-join league_hits lh using (agent, map, side, ability)
-join league_rounds lr using (agent, map, side, ability)
+join league_hits lh using ({peers})
+join league_rounds lr using ({peers})
 left join hits h using ({setup}, cx, cy)
 where r.n0 >= $earlier and r.n1 >= $later and lh.k > 0
 """
@@ -58,7 +59,7 @@ def cutoff(con, share=0.7):
 
 def habits(con, kind, cut, cell=1000, earlier=10, later=8):
     group = "operator" if kind == "operator" else "utility"
-    query = QUERY.format(chances=CHANCES[group], events=EVENTS[group], setup=SETUP)
+    query = QUERY.format(chances=CHANCES[group], events=EVENTS[group], setup=SETUP, peers=PEERS)
     return con.execute(query, {"kind": kind, "cut": cut, "cell": cell, "earlier": earlier, "later": later}).df()
 
 

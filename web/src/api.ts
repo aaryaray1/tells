@@ -36,11 +36,21 @@ export type Finding = {
   low: number;
   high: number;
   others: number;
+  peers: { hits: number; rounds: number; maps: number };
   expected: number;
   edge: number;
 };
 
-export type Utility = { sample: Sample; findings: Finding[]; heat: Cell[]; heatSize: number };
+export type Uncompared = Omit<Finding, "others" | "expected" | "edge"> & { others: null; expected: null; edge: null };
+
+export type Utility = {
+  sample: Sample;
+  findings: (Finding | Uncompared)[];
+  uncompared: number;
+  leastPeers: number;
+  heat: Cell[];
+  heatSize: number;
+};
 
 export type Holder = { player: string; name: string; agent: string; side: Side; rounds: number; won: number; maps: number };
 export type Phase = { player: string; side: Side; phase: number; rounds: number; forward: number };

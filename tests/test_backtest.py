@@ -13,7 +13,7 @@ def backtest_db():
     con.execute("""
         create table player_rounds (
             series varchar, session varchar, game int, round int, player varchar,
-            agent varchar, map varchar, side varchar, began timestamp, weapon varchar
+            agent varchar, map varchar, side varchar, began timestamp, weapon varchar, event varchar
         )
     """)
     con.execute("""
@@ -33,11 +33,11 @@ def backtest_db():
     con.close()
 
 
-def add_round(con, player, number, day, weapon="Rifle", series=None):
+def add_round(con, player, number, day, weapon="Rifle", series=None, event="VCT"):
     began = datetime(2025, 1, 1) + timedelta(days=day)
     con.execute(
-        "insert into player_rounds values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [series or f"{player}-{number}", "session", 1, number, player, "Cypher", "Map", "attack", began, weapon],
+        "insert into player_rounds values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [series or f"{player}-{number}", "session", 1, number, player, "Cypher", "Map", "attack", began, weapon, event],
     )
     con.execute("insert into round_info values (?, ?)", [series or f"{player}-{number}", began])
 
@@ -216,6 +216,16 @@ def test_missing_other_players_does_not_imply_zero_rate(backtest_db):
     con.execute("insert into positions values ('alpha-1', 'session', 1, 1, 'alpha', 10, 100, 100)")
     frame = habits(con, "operator", datetime(2025, 1, 4), earlier=2, later=2)
     assert pd.isna(frame.iloc[0].others)
+
+def test_other_leagues_never_count_as_others(utility_data):
+    before = habits(utility_data, "placeable", datetime(2025, 1, 4), earlier=2, later=2)
+    for number in range(20, 30):
+        add_round(utility_data, "guest", number, 1, event="Game Changers NA")
+        add_casts(utility_data, "guest", number)
+    after = habits(utility_data, "placeable", datetime(2025, 1, 4), earlier=2, later=2)
+    order = ["player", "cx", "cy"]
+    pd.testing.assert_frame_equal(before.sort_values(order, ignore_index=True), after.sort_values(order, ignore_index=True))
+
 
 def test_series_spanning_the_cutoff_is_in_neither_half(utility_data):
     before = habits(utility_data, "placeable", datetime(2025, 1, 4), earlier=2, later=2)

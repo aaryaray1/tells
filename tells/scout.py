@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 
 from tells.abilities import KINDS, describe
+from tells.backtest import LEAGUE
 from tells.habits import Habit
 
 CELL = 1000
@@ -9,6 +10,7 @@ SNIPERS = ("Operator", "Outlaw", "Marshal")
 WEAPONS = (*SNIPERS, "Odin")
 FORWARD_SHARE = 0.35
 MIN_MAP_ROUNDS = 200
+MIN_PEER_ROUNDS = 30
 ROUND_KEY = "series, session, game, round"
 COLUMNS = ("team", "map", "side", "player", "agent", "patch", "composition")
 
@@ -42,6 +44,8 @@ class Finding:
     cell: tuple
     habit: Habit
     kind: str = field(default="other")
+    peers: dict = field(default_factory=dict)
+    compared: bool = True
 
     def as_dict(self):
         low, high = self.habit.interval
@@ -51,7 +55,9 @@ class Finding:
             "x": round(self.x), "y": round(self.y), "aim": self.aim, "time": round(self.time, 1),
             "cell": self.cell, "hits": self.habit.hits, "rounds": self.habit.rounds,
             "maps": self.habit.matches, "rate": self.habit.rate, "low": low, "high": high,
-            "others": self.habit.league_rate, "expected": self.habit.expected, "edge": self.habit.edge,
+            "others": self.habit.league_rate if self.compared else None, "peers": self.peers,
+            "expected": self.habit.expected if self.compared else None,
+            "edge": self.habit.edge if self.compared else None,
         }
 
 
@@ -102,14 +108,17 @@ used as (select m.player, m.agent, m.side, c.ability, c.kind, floor(c.x / $cell)
          from mine m join casts c using ({key}, player)
          where c.x is not null and c.kind = any($kinds) and ($ability is null or c.ability = $ability)
          group by all),
-peers as (select agent, side, count(*) as rounds from player_rounds
-          where map = $map and team <> $team group by all),
+others as (select * from player_rounds where map = $map and team <> $team
+           and {league} in (select {league} from mine)),
+peers as (select agent, side, count(*) as rounds, count(distinct (series, session, game)) as maps
+          from others group by all),
 peer_hits as (select p.agent, p.side, c.ability, floor(c.x / $cell)::int as cx, floor(c.y / $cell)::int as cy,
                      count(distinct ({key}, p.player)) as hits
-              from player_rounds p join casts c using ({key}, player)
-              where p.map = $map and p.team <> $team and c.x is not null and c.kind = any($kinds)
+              from others p join casts c using ({key}, player)
+              where c.x is not null and c.kind = any($kinds)
               group by all)
-select u.*, c.name, c.rounds, c.maps, coalesce(h.hits / nullif(p.rounds, 0), 0) as others
+select u.*, c.name, c.rounds, c.maps, coalesce(h.hits, 0) as peer_hits,
+       coalesce(p.rounds, 0) as peer_rounds, coalesce(p.maps, 0) as peer_maps
 from used u join chances c using (player, agent, side)
 left join peers p using (agent, side)
 left join peer_hits h using (agent, side, ability, cx, cy)
@@ -131,19 +140,22 @@ def aim_of(row):
     return (round(row["vx"] / length, 2), round(row["vy"] / length, 2)) if length >= 0.6 else None
 
 
-def utility(con, filters, kinds=("placeable",), ability=None, least=10, size=250, limit=40):
+def utility(con, filters, kinds=("placeable",), ability=None, least=10, size=250, limit=40,
+            least_peers=MIN_PEER_ROUNDS):
     where, params = filters.where()
     shared = params | {"kinds": list(kinds), "ability": ability}
-    found = rows(con, UTILITY.format(where=where, key=ROUND_KEY),
+    found = rows(con, UTILITY.format(where=where, key=ROUND_KEY, league=LEAGUE),
                  shared | {"team": filters.team, "map": filters.map, "cell": CELL, "least": least})
     findings = [Finding(
         r["player"], r["name"], r["agent"], r["side"], r["ability"], r["x"], r["y"], aim_of(r), r["time"],
-        (r["cx"], r["cy"]), Habit(r["hits"], r["rounds"], r["maps"], min(1.0, r["others"])), r["kind"],
+        (r["cx"], r["cy"]), Habit(r["hits"], r["rounds"], r["maps"], r["peer_hits"] / max(r["peer_rounds"], 1)), r["kind"],
+        {"hits": r["peer_hits"], "rounds": r["peer_rounds"], "maps": r["peer_maps"]}, r["peer_rounds"] >= least_peers,
     ) for r in found]
-    findings.sort(key=lambda f: (f.habit.edge, f.habit.rounds), reverse=True)
+    findings.sort(key=lambda f: (f.compared, f.habit.edge, f.habit.rounds), reverse=True)
     heat = rows(con, HEAT.format(where=where, key=ROUND_KEY), shared | {"size": size})
     return {"sample": sample(con, filters), "findings": [f.as_dict() for f in findings[:limit]],
-            "heat": heat, "heatSize": size}
+            "uncompared": len({(f.player, f.agent, f.side) for f in findings if not f.compared}),
+            "leastPeers": least_peers, "heat": heat, "heatSize": size}
 
 
 OPERATOR = """
