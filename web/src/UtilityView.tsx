@@ -93,7 +93,7 @@ function outcome(t: HabitTest) {
   const blend = t.low > 0 || t.high < 0
     ? `the forecast's squared error was ${range} than repeating the player's past rate`
     : "the forecast did no clearly better than repeating the player's past rate";
-  return t.league < t.blend ? `${blend}, but other players' rate alone was closer still` : blend;
+  return t.league < t.blend ? `${blend}, but other players' rate alone was closer still, so treat these as history more than a forecast` : blend;
 }
 
 function Checked({ test, leagues, kind }: { test: Utility["test"]; leagues: League[]; kind: string }) {
@@ -145,9 +145,6 @@ export function UtilityView({ filters, kinds, shape, kind, onKind }: {
             <span><i className="key-seen" />Seen so far</span>
             <span><i className="key-others" />Others on this agent</span>
           </p>
-          {kind === "recon" && (
-            <p className="note">Recon spots barely carry over between matches, so treat these as history and not a forecast.</p>
-          )}
           {error && <p className="note">The habits didn't load. {error}. Check that the Tells server is running.</p>}
           {!data && !error && <p className="note">Counting rounds</p>}
           {data && tells.length === 0 && (

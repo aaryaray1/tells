@@ -2,6 +2,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from math import sqrt
 
+PRIOR_ROUNDS = 12.0
+
 
 def _validate_counts(hits: int, rounds: int) -> None:
     if not 0 <= hits <= rounds:
@@ -26,7 +28,7 @@ def wilson(hits: int, rounds: int) -> tuple[float, float]:
     return max(0.0, center - margin), min(1.0, center + margin)
 
 
-def expected_rate(hits: int, rounds: int, league_rate: float, weight: float = 12.0) -> float:
+def expected_rate(hits: int, rounds: int, league_rate: float, weight: float = PRIOR_ROUNDS) -> float:
     _validate_counts(hits, rounds)
     _validate_league_rate(league_rate)
     if not weight >= 0:

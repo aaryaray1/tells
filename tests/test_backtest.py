@@ -231,7 +231,7 @@ def test_teammates_and_former_teams_follow_the_screen(utility_data):
 
 
 def test_only_forecasts_the_screen_shows_are_scored():
-    rows = [{"player": p, "team": p, "league": "VCT", "agent": "a", "map": "m", "side": "s", "k0": k0, "n0": 10, "k1": 1,
+    rows = [{"player": p, "team": p, "league": "VCT", "agent": "a", "map": "m", "side": "s", "ability": "t", "cx": 0, "cy": 0, "k0": k0, "n0": 10, "k1": 1,
              "n1": 10, "others": others, "peers": n, "held": ["x", "y"]}
             for p, k0, others, n in (("shown", 2, 0.1, 30), ("unseen", 0, 0.0, 30), ("usual", 2, 0.2, 30), ("few", 2, 0.1, 29))]
     frame = pd.DataFrame(rows)
@@ -239,6 +239,13 @@ def test_only_forecasts_the_screen_shows_are_scored():
     result = by_league(frame)
     assert list(result) == ["VCT"]
     assert [result["VCT"][k] for k in ("habits", "players", "rounds", "series")] == [1, 1, 10, 2]
+
+
+def test_the_display_limit_applies_before_later_rounds_are_known():
+    row = {"player": "p", "team": "t", "league": "VCT", "agent": "a", "map": "m", "side": "s", "ability": "x", "cy": 0,
+           "n0": 10, "k1": 1, "others": 0.1, "peers": 30, "held": ["g"]}
+    frame = pd.DataFrame([row | {"cx": 1, "k0": 9, "n1": 0}, row | {"cx": 2, "k0": 8, "n1": 10}, row | {"cx": 3, "k0": 7, "n1": 10}])
+    assert list(forecast_on_screen(frame, limit=2).cx) == [1, 2]
 
 
 def test_other_leagues_never_count_as_others(utility_data):

@@ -1,5 +1,7 @@
 import hashlib
 import json
+import tempfile
+from pathlib import Path
 
 import duckdb
 
@@ -23,10 +25,14 @@ def version(con, name):
 
 def save(con, name, result, folder=CACHE_DIR):
     path = folder / FILES[name][0]
-    fresh = path.with_suffix(".new")
     text = json.dumps(result | {"version": version(con, name)}, indent=1, allow_nan=False)
-    fresh.write_text(text, encoding="utf-8")
-    fresh.replace(path)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=folder, prefix=path.stem, suffix=".new", delete=False) as file:
+        fresh = Path(file.name)
+        file.write(text)
+    try:
+        fresh.replace(path)
+    finally:
+        fresh.unlink(missing_ok=True)
 
 
 def current(con, name, folder=CACHE_DIR):

@@ -5,10 +5,12 @@ import pandas as pd
 
 from tells.abilities import CATALOGUE
 from tells.config import CACHE_DIR, DATA_DIR, ROOT
+from tells.extract import fingerprint, series_jobs
 
 DB_PATH = CACHE_DIR / "tells.duckdb"
 SOURCE_TABLES = ("games", "rounds", "players", "positions", "kills", "casts")
 BUILT_BY = ("store.py", "abilities.py")
+METADATA = ("meta/games.csv", "meta/teams.csv", "meta/characters.csv", "val/series.csv")
 LEAGUE = "case when event like 'Game Changers%' then 'Game Changers' else 'VCT' end"
 
 SCHEMA = """
@@ -73,17 +75,37 @@ def connect(read_only=True):
     return duckdb.connect(str(DB_PATH), read_only=read_only)
 
 
-def generation(tables_dir):
+def generation(tables_dir, data_dir):
     """Changes whenever the extracted matches or the code that builds the tables change."""
     digest = hashlib.sha256()
     for name in BUILT_BY:
         digest.update((ROOT / "tells" / name).read_bytes())
+    for name in METADATA:
+        digest.update((data_dir / name).read_bytes())
     for done in sorted(tables_dir.glob("*.done")):
         digest.update(f"{done.stem}:{done.read_text()}".encode())
     return digest.hexdigest()
 
 
+def require_complete(tables_dir):
+    """Refuses tables from a series whose extraction never finished."""
+    done = {path.stem for path in tables_dir.glob("*.done")}
+    loose = {path.stem for name in (*SOURCE_TABLES, "revives") for path in (tables_dir / name).glob("*.parquet")} - done
+    if loose or not done:
+        raise RuntimeError(f"Extraction is not finished for {len(loose) or 'any'} series. Run python -m tells.extract")
+
+
+def require_current(tables_dir):
+    """Refuses a set of series that is missing matches or was made by other code or files."""
+    old = [series for series, *inputs in series_jobs()
+           if not (tables_dir / f"{series}.done").exists() or (tables_dir / f"{series}.done").read_text() != fingerprint(*inputs)]
+    if old:
+        raise RuntimeError(f"{len(old)} series need extracting again. Run python -m tells.extract")
+
+
 def build(con, tables_dir, data_dir):
+    require_complete(tables_dir)
+    before = generation(tables_dir, data_dir)
     for name in SOURCE_TABLES:
         files = quoted(tables_dir / name / "*.parquet")
         con.execute(f"create view raw_{name} as select * from read_parquet({files}, union_by_name=true)")
@@ -102,10 +124,13 @@ def build(con, tables_dir, data_dir):
     con.register("abilities", kinds)
     con.execute(SCHEMA)
     con.unregister("abilities")
-    con.execute("create table build_info as select ? as generation", [generation(tables_dir)])
+    con.execute("create table build_info as select ? as generation", [before])
+    if generation(tables_dir, data_dir) != before:
+        raise RuntimeError("The extracted matches changed during the build. Run it again")
 
 
 def main():
+    require_current(CACHE_DIR / "tables")
     fresh = DB_PATH.with_suffix(".new")
     fresh.unlink(missing_ok=True)
     with duckdb.connect(str(fresh)) as con:

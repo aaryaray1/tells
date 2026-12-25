@@ -147,8 +147,12 @@ export type Mirror = {
 };
 
 export type Tally = { rounds: number; maps: number; series: number };
-export type Plants = Tally & { planted: number; right: number };
-export type Readiness = Record<"few" | "ready" | "many", Tally & { held: number }>;
+export type Plants = Tally & { planted: number; known: number; right: number };
+export type Won = Tally & { held: number };
+export type Gap = { gain: number; low: number; high: number };
+export type Accuracy = { known: number; series: number; right: number; usual: number };
+export type Movement = Record<"joined" | "stayed", Won>;
+export type Readiness = Record<"few" | "ready" | "many", Won>;
 
 export type Answer = {
   ability: string;
@@ -163,6 +167,8 @@ export type Answer = {
   theirs: Plants;
   others: Plants;
   warning: number | null;
+  spot: Readiness;
+  backed: boolean;
   ours: Readiness;
   evidence: {
     series: string; session: number; game: string; round: number; date: string; opponent: string | null; name: string;
@@ -171,12 +177,13 @@ export type Answer = {
 };
 
 export type AnswerTest = Plants & {
-  usual: number;
-  plantedSeries: number;
-  warning: number;
-  early: { planted: number; right: number; usual: number };
+  all: Accuracy;
+  early: Accuracy;
+  overUsual: Gap;
   readiness: Readiness;
-  readyGap: { gain: number; low: number; high: number } | null;
+  readyGap: Gap | null;
+  moved: Movement;
+  movedGap: Gap | null;
 };
 
 export type Answers = {
@@ -185,6 +192,7 @@ export type Answers = {
   leagues: League[];
   centres: Record<string, [number, number]>;
   league: Readiness;
+  moved: Movement;
   ours: Readiness;
   heat: Cell[];
   heatSize: number;

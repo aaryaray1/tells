@@ -3,13 +3,14 @@ import argparse
 import numpy as np
 import pandas as pd
 
-from tells.habits import expected_rate
+from tells.habits import PRIOR_ROUNDS, expected_rate
 from tells.results import save
-from tells.scout import MIN_PEER_ROUNDS
+from tells.scout import MAX_FINDINGS, MIN_PEER_ROUNDS
 from tells.store import LEAGUE, connect
 
 SETUP = "player, team, league, agent, map, side, ability"
 PEERS = "league, agent, map, side, ability"
+LATER = 8
 BANDS = ((0.3, 0.5), (0.5, 0.7), (0.7, 1.01))
 KINDS = ("placeable", "recon", "smoke", "stall", "flash")
 
@@ -65,15 +66,18 @@ def cutoff(con, share=0.7):
     return con.execute("select quantile_disc(began, $s) from round_info", {"s": share}).fetchall()[0][0]
 
 
-def habits(con, kind, cut, cell=1000, earlier=10, later=8):
+def habits(con, kind, cut, cell=1000, earlier=10, later=LATER):
     group = "operator" if kind == "operator" else "utility"
     query = QUERY.format(chances=CHANCES[group], events=EVENTS[group], setup=SETUP, peers=PEERS)
     return con.execute(query, {"kind": kind, "cut": cut, "cell": cell, "earlier": earlier, "later": later}).df()
 
 
-def forecast_on_screen(frame, least_peers=MIN_PEER_ROUNDS):
-    """Keeps the habits the Utility screen would have forecast from the earlier matches."""
-    return frame[(frame.k0 > 0) & (frame.peers >= least_peers) & (frame.k0 / frame.n0 > frame.others)]
+def forecast_on_screen(frame, least_peers=MIN_PEER_ROUNDS, limit=MAX_FINDINGS):
+    """Keeps the habits the Utility screen would have listed from the earlier matches."""
+    edge = (frame.k0 + PRIOR_ROUNDS * frame.others) / (frame.n0 + PRIOR_ROUNDS) - frame.others
+    kept = frame.assign(edge=edge)[(frame.k0 > 0) & (frame.peers >= least_peers) & (edge > 0)]
+    kept = kept.sort_values(["edge", "n0", "player", "agent", "ability", "cx", "cy"], ascending=[False, False, *[True] * 5])
+    return kept.groupby(["team", "map", "side"]).head(limit)
 
 
 def bands(frame):
@@ -88,7 +92,7 @@ def bands(frame):
     return pd.DataFrame(rows)
 
 
-def errors(frame, weight=12.0, draws=500, seed=0, floor=0.3):
+def errors(frame, weight=PRIOR_ROUNDS, draws=500, seed=0, floor=0.3):
     """Compares three forecasts of the later rate, resampling players for the interval."""
     frame = frame[frame.others.notna() & ((frame.k0 / frame.n0 >= floor) | (frame.others >= floor))]
     if frame.empty:
@@ -112,10 +116,10 @@ def errors(frame, weight=12.0, draws=500, seed=0, floor=0.3):
             "blend": mean["blend"], "gain": gain, "low": low, "high": high}
 
 
-def by_league(frame):
+def by_league(frame, later=LATER):
     """Scores the forecasts the screen would show, one result per league."""
-    out = {}
-    for league, group in forecast_on_screen(frame).groupby("league"):
+    out, shown = {}, forecast_on_screen(frame)
+    for league, group in shown[shown.n1 >= later].groupby("league"):
         found = errors(group, floor=0)
         if found and np.isfinite(found["gain"]):
             setups = group.drop_duplicates(["player", "team", "agent", "map", "side"])
@@ -139,7 +143,7 @@ def main():
             print(bands(frame).round(3).to_string(index=False))
             print("all strong habits", {k: round(float(v), 4) for k, v in (errors(frame) or {}).items()})
             if kind in KINDS:
-                screen[kind] = by_league(frame)
+                screen[kind] = by_league(habits(con, kind, cut, args.cell, later=0))
                 for league, found in screen[kind].items():
                     print("forecast on screen,", league, {k: round(v, 4) for k, v in found.items()})
         if args.cell == 1000 and args.share == 0.7:

@@ -8,15 +8,16 @@ from tells.sites import SITES
 
 KEY = "series varchar, session bigint, game varchar, round bigint"
 A, B = SITES["ascent"]["A"], SITES["ascent"]["B"]
+CUT = pd.Timestamp("2026-02-01", tz="UTC")
 
 
 @pytest.fixture
 def con():
     with duckdb.connect() as con:
         con.execute(f"""create table round_info({KEY}, map varchar, defense varchar, winner varchar, event varchar,
-                        began timestamptz, plant_t double, plant_x double, plant_y double)""")
+                        began timestamptz, length double, plant_t double, plant_x double, plant_y double)""")
         con.execute(f"""create table player_rounds({KEY}, player varchar, name varchar, team varchar, side varchar, agent varchar,
-                        patch varchar, composition varchar, map varchar, began timestamptz)""")
+                        patch varchar, composition varchar, map varchar, began timestamptz, event varchar, x double, y double)""")
         con.execute(f"create table casts({KEY}, player varchar, ability varchar, kind varchar, t double, x double, y double)")
         con.execute(f"create table positions({KEY}, player varchar, t double, x double, y double)")
         con.execute(f"create table kills({KEY}, t double, victim varchar)")
@@ -24,49 +25,60 @@ def con():
         yield con
 
 
-def add_round(con, series, *, site=A, at_a=2, smoke=10, plant=40, held=True, attack="them", event="VCT", day="2026-01-01"):
+def add_round(con, series, *, site=A, at_a=2, smoke=10, plant=40, length=80, held=True, attack="them", event="VCT",
+              day="2026-01-01", caster=0):
     key = [series, 1, "1", 1]
-    con.execute("insert into round_info values (?,?,?,?,'ascent','us',?,?,?,?,?,?)",
-                [*key, "us" if held else attack, event, day, plant if site else None, *(site or (None, None))])
+    con.execute("insert into round_info values (?,?,?,?,'ascent','us',?,?,?,?,?,?,?)",
+                [*key, "us" if held else attack, event, day, length, plant if site else None, *(site or (None, None))])
     for i in range(5):
         for side, team in (("attacker", attack), ("defender", "us")):
             player = f"{team}{i}"
-            con.execute("insert into player_rounds values (?,?,?,?,?,?,?,?,'omen','1','omen','ascent',?)",
-                        [*key, player, player, team, side, day])
             spot = B if side == "attacker" or i >= at_a else A
+            con.execute("insert into player_rounds values (?,?,?,?,?,?,?,?,'omen','1','omen','ascent',?,?,?,?)",
+                        [*key, player, player, team, side, day, event, *spot])
             con.execute("insert into positions values (?,?,?,?,?,5,?,?)", [*key, player, *spot])
-    con.execute("insert into casts values (?,?,?,?,?,'dark-cover','smoke',?,100,100)", [*key, f"{attack}0", smoke])
+    con.execute("insert into casts values (?,?,?,?,?,'dark-cover','smoke',?,100,100)", [*key, f"{attack}{caster}", smoke])
 
 
-def test_only_the_first_live_attacking_smoke_well_before_the_plant_counts(con):
+def test_only_the_first_live_attacking_smoke_before_the_plant_counts(con):
     add_round(con, "s")
     con.execute("insert into casts values ('s',1,'1',1,'them1','cove','smoke',-3,5,5), ('s',1,'1',1,'us0','cove','smoke',2,5,5),"
                 " ('s',1,'1',1,'them1','cove','smoke',20,5,5)")
-    add_round(con, "late", smoke=36)
-    smokes = answers.load(con)
-    assert list(zip(smokes.series, smokes.ability, smokes.t, smokes.site, strict=True)) == [("s", "dark-cover", 10, "A")]
+    add_round(con, "close", smoke=38)
+    add_round(con, "after", smoke=41)
+    smokes = answers.load(con).set_index("series")
+    assert set(smokes.index) == {"s", "close"}
+    assert (smokes.ability["s"], smokes.t["s"], smokes.site["s"]) == ("dark-cover", 10, "A")
+    assert (smokes.full["s"], smokes.full["close"]) == (True, False)
 
 
-def test_defenders_are_counted_after_the_smoke_and_only_with_everyone_alive(con):
+def test_a_smoke_is_placed_where_the_caster_was_last_seen_before_it(con):
+    add_round(con, "s")
+    con.execute("insert into positions values ('s',1,'1',1,'them0',9,3000,2000), ('s',1,'1',1,'them0',10.5,9000,9000)")
+    add_round(con, "still", smoke=3)
+    smokes = answers.load(con).set_index("series")
+    assert (smokes.x["s"], smokes.y["s"]) == (3000, 2000)
+    assert (smokes.x["still"], smokes.y["still"]) == B
+
+
+def test_defenders_are_counted_at_the_cast_and_after_it_with_everyone_alive(con):
     add_round(con, "s", at_a=2)
     con.execute("insert into positions values ('s',1,'1',1,'us4',17,?,?), ('s',1,'1',1,'us3',19,?,?)", [*A, *A])
     row = answers.load(con).iloc[0]
-    assert (row.at_A, row.at_B, row.full) == (3, 2, True)
+    assert (row.before_A, row.after_A, row.after_B, row.full) == (2, 3, 2, True)
     con.execute("insert into kills values ('s',1,'1',1,17.5,'us4')")
     row = answers.load(con).iloc[0]
-    assert (row.at_A, row.full) == (2, False)
+    assert (row.after_A, row.full) == (2, False)
 
 
-def test_tied_smokes_always_give_the_same_first_one(con):
-    add_round(con, "s")
-    con.execute("insert into casts values ('s',1,'1',1,'them0','dark-cover','smoke',10,50,900), ('s',1,'1',1,'them0','dark-cover','smoke',10,50,100)")
-    row = answers.load(con).iloc[0]
-    assert (row.x, row.y) == (50, 100)
+def test_a_round_that_ended_before_the_count_is_not_compared(con):
+    add_round(con, "s", site=None, length=17)
+    assert not answers.load(con).full.iloc[0]
 
 
 def smokes(*groups):
-    rows = [{"league": league, "map": "ascent", "ability": "cove", "cx": cx, "cy": 0, "team": team, "site": site, "series": f"{team}{cx}{i}"}
-            for league, cx, team, site, n in groups for i in range(n)]
+    rows = [{"league": league, "map": "ascent", "ability": "cove", "cx": cx, "cy": 0, "team": team, "site": site, "call": "A"}
+            for league, cx, team, site, n in groups for _ in range(n)]
     return pd.DataFrame(rows)
 
 
@@ -78,35 +90,56 @@ def smokes(*groups):
     ([("VCT", 1, "x", "A", 9), ("VCT", 1, "y", None, 9)], []),
 ])
 def test_a_call_needs_enough_plants_at_one_site_in_one_league(groups, found):
-    assert list(answers.calls(smokes(*groups)).call) == found
+    assert list(answers.calls(smokes(*groups).drop(columns="call")).call) == found
 
 
-def test_a_team_that_goes_elsewhere_is_marked():
-    rows = smokes(("VCT", 1, "x", "A", 30), ("VCT", 1, "odd", "B", 5), ("VCT", 1, "few", "B", 4))
-    assert list(answers.breakers(rows, answers.calls(rows)).team) == ["odd"]
+def test_a_call_is_trusted_only_for_teams_seen_enough_that_follow_it():
+    rows = smokes(("VCT", 1, "x", "A", 3), ("VCT", 1, "rare", "A", 2), ("VCT", 1, "odd", "B", 5), ("VCT", 1, "few", "B", 4))
+    assert list(answers.trusted(rows).team) == ["few", "x"]
 
 
-def test_readiness_splits_rounds_by_defenders_at_the_called_site():
-    rows = pd.DataFrame({"series": "s", "session": 1, "game": "1", "round": range(6), "full": [True] * 5 + [False],
-                         "there": [1.0, 2, 3, 3, 4, 2], "held": [False, True, True, False, False, True]})
-    result = answers.readiness(rows)
-    assert {k: (v["rounds"], v["held"]) for k, v in result.items()} == {"few": (1, 0), "ready": (3, 2), "many": (1, 0)}
+def standing(*groups):
+    rows = [{"series": f"{name}{before}{there}{i}", "session": 1, "game": "1", "round": 1, "league": "VCT", "map": name, "full": True,
+             "before": float(before), "there": float(there), "held": i < held}
+            for name, before, there, held, n in groups for i in range(n)]
+    return pd.DataFrame(rows)
 
 
-def test_the_ready_gap_ignores_differences_between_maps():
-    rows = pd.DataFrame([{"series": f"{name}{i}", "league": "VCT", "map": name, "full": True, "there": there, "held": held}
-                         for name, held in (("easy", True), ("hard", False)) for i in range(5)
-                         for there in ((2, 2, 1) if name == "easy" else (2, 1, 1))])
-    assert answers.ready_gap(rows)["gain"] == pytest.approx(0)
+def test_rounds_split_by_setup_and_by_whether_help_arrived():
+    rows = standing(("m", 0, 1, 1, 3), ("m", 1, 2, 2, 4), ("m", 3, 3, 1, 2), ("m", 4, 4, 0, 1))
+    short = lambda split: {k: (v["held"], v["rounds"]) for k, v in split.items()}
+    assert short(answers.readiness(rows)) == {"few": (1, 3), "ready": (3, 6), "many": (0, 1)}
+    assert short(answers.movement(rows)) == {"joined": (2, 4), "stayed": (1, 3)}
 
 
-def test_run_makes_calls_from_earlier_matches_only(con):
+def test_the_gap_is_measured_inside_each_map():
+    same = standing(("easy", 2, 2, 20, 20), ("easy", 0, 0, 5, 5), ("hard", 2, 2, 0, 5), ("hard", 0, 0, 0, 20))
+    assert answers.ready_gap(same)["gain"] == pytest.approx(0)
+    full = standing(("one", 2, 2, 20, 20), ("one", 0, 0, 0, 2), ("two", 2, 2, 2, 2), ("two", 0, 0, 0, 20))
+    assert answers.ready_gap(full)["gain"] == pytest.approx(1)
+    assert answers.ready_gap(standing(("one", 2, 2, 5, 5), ("two", 0, 0, 5, 5))) is None
+
+
+def test_a_spot_needs_rounds_on_both_sides_before_it_backs_a_setup():
+    assert answers.backed(standing(("m", 2, 2, 19, 20), ("m", 0, 0, 1, 20)))
+    assert not answers.backed(standing(("m", 2, 2, 20, 20), ("m", 0, 0, 0, 9)))
+    assert not answers.backed(standing(("m", 2, 2, 10, 20), ("m", 0, 0, 10, 20)))
+
+
+def test_run_scores_only_calls_the_tab_would_have_shown(con):
     for i in range(12):
         add_round(con, f"early{i}", day=f"2026-01-{i + 1:02}")
+    for i in range(20):
+        add_round(con, f"dry{i}", site=B, attack="dry", day="2026-01-05")
+    con.execute("delete from casts where series like 'dry%'")
     for i in range(4):
-        add_round(con, f"later{i}", site=B if i else A, at_a=2 if i else 0, held=i > 0, day=f"2026-03-0{i + 1}", event="VCT")
-    result = answers.run(answers.load(con), pd.Timestamp("2026-02-01", tz="UTC"))["leagues"]["VCT"]
-    assert (result["planted"], result["right"], result["plantedSeries"]) == (4, 1, 4)
+        add_round(con, f"later{i}", site=B if i else A, at_a=2 if i else 0, held=i > 0, plant=40 if i else 25, day=f"2026-03-0{i + 1}")
+        add_round(con, f"new{i}", attack="new", day=f"2026-03-0{i + 1}")
+    con.execute("update round_info set plant_x = null, plant_y = null where series = 'later3'")
+    result = answers.run(con, answers.load(con), CUT)["leagues"]["VCT"]
+    assert (result["rounds"], result["planted"]) == (4, 4)
+    assert result["all"] == {"known": 3, "series": 3, "right": 1, "usual": 2}
+    assert (result["early"]["known"], result["early"]["right"]) == (2, 0)
     assert (result["readiness"]["ready"]["held"], result["readiness"]["few"]["rounds"]) == (3, 1)
 
 
@@ -119,8 +152,22 @@ def test_report_separates_the_opponent_from_others_and_from_us(con):
     result = answers.report(con, answers.load(con), Filters("them", "ascent"), "us")
     found = result["answers"][0]
     assert (found["call"], found["theirs"]["rounds"], found["theirs"]["planted"], found["theirs"]["right"]) == ("A", 5, 4, 4)
-    assert (found["others"]["planted"], found["warning"], len(found["evidence"])) == (7, 30, 5)
-    assert (found["ours"]["ready"]["rounds"], found["ours"]["ready"]["held"]) == (12, 11)
+    assert (found["others"]["known"], found["warning"], len(found["evidence"]), found["backed"]) == (7, 30, 5, False)
+    assert (found["ours"]["ready"]["rounds"], found["ours"]["ready"]["held"], found["spot"]["ready"]["rounds"]) == (12, 11, 0)
     assert (result["sample"]["rounds"], result["league"]["ready"]["rounds"]) == (5, 0)
+
+
+def test_a_player_without_smokes_keeps_the_league(con):
+    add_round(con, "s", event="Game Changers NA")
     empty = answers.report(con, answers.load(con), Filters("them", "ascent", player="them3"), "us")
-    assert empty["answers"] == [] and empty["sample"]["rounds"] == 5
+    assert (empty["answers"], empty["sample"]["rounds"], empty["leagues"]) == ([], 1, ["Game Changers"])
+
+
+def test_a_filter_can_reveal_that_a_player_breaks_the_pattern(con):
+    for i in range(20):
+        add_round(con, f"a{i}")
+    for i in range(5):
+        add_round(con, f"b{i}", site=B, caster=1)
+    smokes = answers.load(con)
+    assert [a["breaks"] for a in answers.report(con, smokes, Filters("them", "ascent"), "us")["answers"]] == [False]
+    assert [a["breaks"] for a in answers.report(con, smokes, Filters("them", "ascent", player="them1"), "us")["answers"]] == [True]

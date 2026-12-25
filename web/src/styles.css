@@ -139,3 +139,5 @@ button { cursor: pointer; }
   .split { grid-template-columns: minmax(0, 1fr); gap: 24px; }
 }
 .test h3 { font-size: 1rem; font-weight: 700; margin: 14px 0 6px; }
+.habit-more h3 { font-size: 1rem; font-weight: 700; margin: 14px 0 4px; }
+.habit-more .mirror-row + p { margin-top: 12px; }

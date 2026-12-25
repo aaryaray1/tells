@@ -11,6 +11,7 @@ WEAPONS = (*SNIPERS, "Odin")
 FORWARD_SHARE = 0.35
 MIN_MAP_ROUNDS = 200
 MIN_PEER_ROUNDS = 30
+MAX_FINDINGS = 40
 ROUND_KEY = "series, session, game, round"
 COLUMNS = ("team", "map", "side", "player", "agent", "patch", "composition")
 
@@ -140,7 +141,7 @@ def aim_of(row):
     return (round(row["vx"] / length, 2), round(row["vy"] / length, 2)) if length >= 0.6 else None
 
 
-def utility(con, filters, kinds=("placeable",), ability=None, least=10, size=250, limit=40,
+def utility(con, filters, kinds=("placeable",), ability=None, least=10, size=250, limit=MAX_FINDINGS,
             least_peers=MIN_PEER_ROUNDS):
     where, params = filters.where()
     shared = params | {"kinds": list(kinds), "ability": ability}

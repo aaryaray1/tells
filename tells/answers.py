@@ -8,34 +8,41 @@ import pandas as pd
 from tells.abilities import describe
 from tells.backtest import cutoff
 from tells.results import save
-from tells.scout import COLUMNS, sample
+from tells.scout import sample
 from tells.sites import SITES, label_sites, split
 from tells.store import LEAGUE, connect
 
 CELL = 1000
-PLANT_GAP = 5
 REACT_SECONDS = 8
+EARLY_SECONDS = 20
 MIN_PLANTS = 10
 MIN_SHARE = 0.7
 MIN_OWN_PLANTS = 5
 MIN_SEEN = 3
+MIN_RESPONSE = 10
 READY = (2, 3)
 ROUND = ["series", "session", "game", "round"]
 SPOT = ["league", "map", "ability", "cx", "cy"]
 LETTERS = ("A", "B", "C")
 
 SMOKES = f"""
-with spans as (select series, min(began) as series_began, max(began) as series_ended from round_info group by series)
-select c.series, c.session, c.game, c.round, c.t, c.ability, c.x, c.y, floor(c.x / $cell)::int as cx,
-       floor(c.y / $cell)::int as cy, p.player, p.name, p.agent, p.patch, p.composition, p.map, p.team, p.side,
-       r.defense, {LEAGUE.replace("event", "r.event")} as league, r.winner = r.defense as held, r.began,
-       r.plant_t, r.plant_x, r.plant_y, series_began, series_ended
-from casts c
-join player_rounds p using (series, session, game, round, player)
-join round_info r using (series, session, game, round)
-join spans using (series)
-where c.kind = 'smoke' and c.t >= 0 and p.side = 'attacker'
-qualify row_number() over (partition by c.series, c.session, c.game, c.round order by c.t, c.player, c.ability, c.x, c.y) = 1
+with spans as (select series, min(began) as series_began, max(began) as series_ended from round_info group by series),
+firsts as (
+    select c.series, c.session, c.game, c.round, c.t, c.ability, p.player, p.name, p.agent, p.patch, p.composition, p.map,
+           p.team, p.x as start_x, p.y as start_y, r.defense, {LEAGUE.replace("event", "r.event")} as league,
+           r.winner = r.defense as held, r.began, r.length, r.plant_t, r.plant_x, r.plant_y, series_began, series_ended
+    from casts c
+    join player_rounds p using (series, session, game, round, player)
+    join round_info r using (series, session, game, round)
+    join spans using (series)
+    where c.kind = 'smoke' and c.t >= 0 and p.side = 'attacker'
+    qualify row_number() over (partition by c.series, c.session, c.game, c.round order by c.t, c.player, c.ability) = 1)
+select f.* exclude (start_x, start_y), coalesce(q.x, f.start_x) as x, coalesce(q.y, f.start_y) as y
+from firsts f asof left join positions q
+  on f.series = q.series and f.session = q.session and f.game = q.game and f.round = q.round
+ and f.player = q.player and f.t >= q.t
+where f.plant_t is null or f.t < f.plant_t
+order by all
 """
 STANDING = """
 with alive as (
@@ -49,22 +56,31 @@ died as (select s.series, s.session, s.game, s.round, k.victim as player, max(k.
 select alive.* exclude (seen) from alive left join died using (series, session, game, round, player)
 where died is null or seen > died
 """
+PLANTS = f"""
+with spans as (select series, min(began) as series_began, max(began) as series_ended from round_info group by series)
+select {LEAGUE} as league, map, plant_x, plant_y, series_began, series_ended
+from round_info join spans using (series) where plant_x is not null
+"""
 
 
 def load(con):
-    """Returns every round's first attacking smoke, where the bomb went and where defenders stood soon after."""
-    smokes = con.execute(SMOKES, {"cell": CELL}).df()
+    """Returns every round's first attacking smoke, where the bomb went and where defenders stood around it."""
+    smokes = con.execute(SMOKES).df()
     smokes = smokes[smokes["map"].isin(SITES) & smokes.x.notna()].reset_index(drop=True)
-    smokes = smokes[smokes.plant_t.isna() | (smokes.t <= smokes.plant_t - PLANT_GAP)].reset_index(drop=True)
-    smokes["site"] = nearest(smokes, "plant_x", "plant_y")
+    smokes = smokes.assign(cx=(smokes.x // CELL).astype(int), cy=(smokes.y // CELL).astype(int),
+                           site=nearest(smokes, "plant_x", "plant_y"))
     con.register("smokes", smokes[[*ROUND, "t"]])
     try:
-        standing = con.execute(STANDING, {"wait": REACT_SECONDS}).df()
+        at_cast, after = (con.execute(STANDING, {"wait": wait}).df() for wait in (0, REACT_SECONDS))
     finally:
         con.unregister("smokes")
-    standing = standing.merge(smokes[[*ROUND, "map"]], on=ROUND)
-    standing["near"] = nearest(standing, "x", "y")
-    return smokes.merge(head_counts(standing), on=ROUND, how="left")
+    for prefix, standing in (("before", at_cast), ("after", after)):
+        standing = standing.merge(smokes[[*ROUND, "map"]], on=ROUND)
+        standing["near"] = nearest(standing, "x", "y")
+        smokes = smokes.merge(head_counts(standing, prefix), on=ROUND, how="left")
+    still_open = smokes.t + REACT_SECONDS < smokes[["plant_t", "length"]].min(axis=1)
+    full = smokes.pop("before_full").eq(True) & smokes.pop("after_full").eq(True)
+    return smokes.assign(full=full & still_open)
 
 
 def nearest(rows, x, y):
@@ -74,38 +90,41 @@ def nearest(rows, x, y):
     return out
 
 
-def head_counts(standing):
+def head_counts(standing, prefix):
     defenders = standing[standing.side == "defender"]
-    counts = {f"at_{s}": (defenders.near == s).groupby([defenders[c] for c in ROUND]).sum() for s in LETTERS}
+    counts = {f"{prefix}_{s}": (defenders.near == s).groupby([defenders[c] for c in ROUND]).sum() for s in LETTERS}
     alive = standing.groupby([*ROUND, "side"]).size().unstack(fill_value=0).reindex(columns=["attacker", "defender"], fill_value=0)
     full = (alive.attacker == 5) & (alive.defender == 5)
-    return pd.DataFrame(counts).reindex(full.index).assign(full=full).reset_index()
+    return pd.DataFrame(counts).reindex(full.index).assign(**{f"{prefix}_full": full}).reset_index()
 
 
 def calls(smokes):
     """Finds smoke spots that were followed by one site in most earlier plants."""
-    planted = smokes[smokes.site.notna()]
-    each = planted.groupby([*SPOT, "site"]).size().rename("right").reset_index()
-    each["planted"] = each.groupby(SPOT).right.transform("sum")
+    each = smokes[smokes.site.notna()].groupby([*SPOT, "site"]).size().rename("right").reset_index()
+    each["known"] = each.groupby(SPOT).right.transform("sum")
     best = each.sort_values(["right", "site"], ascending=[False, True]).drop_duplicates(SPOT)
-    best = best[(best.planted >= MIN_PLANTS) & (best.right / best.planted >= MIN_SHARE)]
+    best = best[(best.known >= MIN_PLANTS) & (best.right / best.known >= MIN_SHARE)]
     return best.rename(columns={"site": "call"})[[*SPOT, "call"]]
 
 
-def breakers(smokes, table):
-    """Finds teams whose own plants after a called smoke mostly went elsewhere."""
-    own = smokes[smokes.site.notna()].merge(table, on=SPOT)
-    own = own.assign(right=own.site == own.call).groupby([*SPOT, "team"]).right.agg(["mean", "size"]).reset_index()
-    return own[(own["size"] >= MIN_OWN_PLANTS) & (own["mean"] < 0.5)][[*SPOT, "team"]].assign(breaks=True)
-
-
-def called(smokes, table, against=None):
+def called(smokes, table):
     """Adds the call to each round it covers, and how many defenders were at that site."""
     out = smokes.merge(table, on=SPOT)
-    out = out.merge(breakers(smokes, table) if against is None else against, on=[*SPOT, "team"], how="left")
-    out["breaks"] = out.breaks.eq(True)
-    there = np.select([out.call == s for s in LETTERS], [out[f"at_{s}"] for s in LETTERS], np.nan).astype(float)
-    return out.assign(there=there, full=out.full.eq(True))
+    for name, prefix in (("before", "before"), ("there", "after")):
+        out[name] = np.select([out.call == s for s in LETTERS], [out[f"{prefix}_{s}"] for s in LETTERS], np.nan).astype(float)
+    return out
+
+
+def goes_elsewhere(rows):
+    """Tells whether this team's own plants after a called smoke mostly went to other sites."""
+    known = rows[rows.site.notna()]
+    return len(known) >= MIN_OWN_PLANTS and float((known.site == known.call).mean()) < 0.5
+
+
+def trusted(rows):
+    """Lists the team and spot pairs a coach would have been shown as a call."""
+    pairs = [(*key, True) for key, group in rows.groupby([*SPOT, "team"]) if len(group) >= MIN_SEEN and not goes_elsewhere(group)]
+    return pd.DataFrame(pairs, columns=[*SPOT, "team", "trusted"])
 
 
 def counts(rows):
@@ -114,51 +133,115 @@ def counts(rows):
 
 def plants(rows):
     known = rows[rows.site.notna()]
-    return {**counts(rows), "planted": len(known), "right": int((known.site == known.call).sum())}
+    return {**counts(rows), "planted": int(rows.plant_t.notna().sum()), "known": len(known),
+            "right": int((known.site == known.call).sum())}
+
+
+def won(rows):
+    return {**counts(rows), "held": int(rows.held.sum())}
 
 
 def readiness(rows):
     """Splits full five against five rounds by how many defenders were at the called site."""
     full = rows[rows.full & rows.there.notna()]
     low, high = READY
-    groups = {"few": full.there < low, "ready": full.there.between(low, high), "many": full.there > high}
-    return {name: {**counts(full[mask]), "held": int(full[mask].held.sum())} for name, mask in groups.items()}
+    return {"few": won(full[full.there < low]), "ready": won(full[full.there.between(low, high)]), "many": won(full[full.there > high])}
+
+
+def movement(rows):
+    """Takes rounds that began too thin at the called site and splits them by whether help arrived."""
+    full = rows[rows.full & rows.there.notna()]
+    thin = full[full.before < READY[0]]
+    return {"joined": won(thin[thin.there.between(*READY)]), "stayed": won(thin[thin.there < READY[0]])}
+
+
+def joined_gap(rows):
+    full = rows[rows.full & rows.there.notna()]
+    thin = full[(full.before < READY[0]) & (full.there <= READY[1])]
+    return within_maps(thin, thin.there >= READY[0])
+
+
+def ready_gap(rows):
+    full = rows[rows.full & rows.there.notna()]
+    return within_maps(full, full.there.between(*READY))
+
+
+def within_maps(rows, chosen, draws=1000, seed=0):
+    """Averages the win rate difference inside each map, weighted by how much both groups were seen there."""
+    if rows.series.nunique() < 2:
+        return None
+    series, _ = pd.factorize(rows.series)
+    place = rows.groupby(["league", "map"]).ngroup().to_numpy()
+    table = np.zeros((series.max() + 1, place.max() + 1, 4))
+    column = np.where(chosen, 0, 2)
+    np.add.at(table, (series, place, column), rows.held.to_numpy(float))
+    np.add.at(table, (series, place, column + 1), 1)
+    weights = np.random.default_rng(seed).multinomial(len(table), np.full(len(table), 1 / len(table)), size=draws)
+    point = difference(table.sum(axis=0)[None])[0]
+    drawn = difference(np.tensordot(weights, table, axes=1))
+    if not np.isfinite(point):
+        return None
+    low, high = np.percentile(drawn[np.isfinite(drawn)], [2.5, 97.5])
+    return {"gain": float(point), "low": float(low), "high": float(high)}
+
+
+def difference(tables):
+    a, na, b, nb = np.moveaxis(tables, -1, 0)
+    both = (na > 0) & (nb > 0)
+    weight = np.divide(na * nb, na + nb, out=np.zeros_like(na), where=both)
+    gap = np.divide(a, na, out=np.zeros_like(a), where=both) - np.divide(b, nb, out=np.zeros_like(b), where=both)
+    total = weight.sum(axis=1)
+    return np.divide((gap * weight).sum(axis=1), total, out=np.full(len(total), np.nan), where=total > 0)
+
+
+def backed(rows):
+    """Tells whether this one spot has enough rounds to say 2 or 3 defenders did better."""
+    split_up = readiness(rows)
+    rest = split_up["few"]["rounds"] + split_up["many"]["rounds"]
+    gap = ready_gap(rows) if min(split_up["ready"]["rounds"], rest) >= MIN_RESPONSE else None
+    return bool(gap and gap["low"] > 0)
+
+
+def leagues_played(con, filters):
+    where, params = filters.where()
+    query = f"select distinct {LEAGUE} as league from player_rounds where {where} order by league"
+    return [r[0] for r in con.execute(query, params).fetchall()]
 
 
 def report(con, smokes, filters, us, size=250):
     attack = replace(filters, side="attacker")
-    table = calls(smokes)
-    every = called(smokes, table)
-    keep = smokes.team == filters.team
-    for column in COLUMNS:
+    every = called(smokes, calls(smokes))
+    keep = (smokes.team == filters.team) & (smokes["map"] == filters.map)
+    for column in ("player", "agent", "patch", "composition"):
         value = getattr(attack, column)
-        if column != "team" and value is not None:
+        if value is not None:
             keep &= smokes[column] == value
-    mine = every.merge(smokes.loc[keep, ROUND], on=ROUND)
+    here = smokes[keep]
     out = []
-    for key, rows in mine.groupby(SPOT):
+    for key, rows in every.merge(here[ROUND], on=ROUND).groupby(SPOT):
         if len(rows) < MIN_SEEN:
             continue
         same = every[(every[SPOT] == list(key)).all(axis=1)]
-        planted = rows[rows.site.notna()]
+        planted = rows[rows.plant_t.notna()]
         out.append({
             "ability": describe(key[2]).name, "agent": rows.agent.mode().iloc[0], "league": key[0], "cell": [int(key[3]), int(key[4])],
             "x": round(rows.x.mean()), "y": round(rows.y.mean()), "time": float(rows.t.median()), "call": rows.call.iloc[0],
-            "breaks": bool(rows.breaks.any()), "theirs": plants(rows), "others": plants(same[same.team != filters.team]),
+            "breaks": goes_elsewhere(rows), "theirs": plants(rows), "others": plants(same[same.team != filters.team]),
             "warning": float((planted.plant_t - planted.t).median()) if len(planted) else None,
+            "spot": readiness(same[same.defense != us]), "backed": backed(same[same.defense != us]),
             "ours": readiness(same[same.defense == us]), "evidence": evidence(con, rows),
         })
     out.sort(key=lambda a: (a["breaks"], -a["theirs"]["rounds"]))
-    here = smokes[keep & (smokes["map"] == filters.map)]
-    leagues = sorted(here.league.unique())
-    shown = every[every.league.isin(leagues) & ~every.breaks]
+    leagues = leagues_played(con, attack)
+    shown = every.merge(trusted(every), on=[*SPOT, "team"])
+    theirs = shown[shown.league.isin(leagues) & (shown.defense != us)]
+    ours = shown[(shown.defense == us) & (shown["map"] == filters.map)]
     heat = here.assign(hx=(here.x // size).astype(int), hy=(here.y // size).astype(int)).groupby(["hx", "hy"]).size()
     return {
-        "sample": sample(con, attack), "smoked": counts(here), "answers": out, "centres": SITES[filters.map],
-        "leagues": leagues, "league": readiness(shown[shown.defense != us]),
-        "ours": readiness(every[(every.defense == us) & (every["map"] == filters.map) & ~every.breaks]),
+        "sample": sample(con, attack), "smoked": counts(here), "answers": out, "centres": SITES[filters.map], "leagues": leagues,
+        "league": readiness(theirs), "moved": movement(theirs), "ours": readiness(ours),
         "heat": [{"cx": int(x), "cy": int(y), "rounds": int(n)} for (x, y), n in heat.items()], "heatSize": size,
-        "reactSeconds": REACT_SECONDS, "ready": list(READY), "minPlants": MIN_PLANTS, "minShare": MIN_SHARE,
+        "reactSeconds": REACT_SECONDS, "minPlants": MIN_PLANTS, "minShare": MIN_SHARE,
     }
 
 
@@ -179,46 +262,35 @@ def gap(values, series, draws=1000, seed=0):
     return {"gain": float(total.sum() / size.sum()), "low": float(low), "high": float(high)}
 
 
-def ready_gap(rows, draws=1000, seed=0):
-    """Compares rounds with enough defenders against the rest, after removing each map's own average."""
-    full = rows[rows.full & rows.there.notna()]
-    ready = full.there.between(*READY)
-    held = full.held.astype(float)
-    above = held - held.groupby([full.league, full["map"]]).transform("mean")
-    parts = pd.DataFrame({"series": full.series, "a": above.where(ready, 0), "na": ready, "b": above.where(~ready, 0), "nb": ~ready})
-    parts = parts.groupby("series").sum()
-    if len(parts) < 2 or not parts.na.sum() or not parts.nb.sum():
-        return None
-    values = parts.to_numpy(float)
-    drawn = values[np.random.default_rng(seed).integers(0, len(values), (draws, len(values)))].sum(axis=1)
-    drawn = drawn[(drawn[:, 1] > 0) & (drawn[:, 3] > 0)]
-    low, high = np.percentile(drawn[:, 0] / drawn[:, 1] - drawn[:, 2] / drawn[:, 3], [2.5, 97.5])
-    a, na, b, nb = values.sum(axis=0)
-    return {"gain": float(a / na - b / nb), "low": float(low), "high": float(high)}
+def usual_sites(con, cut):
+    """Names each map's most planted site in every earlier match, with or without a smoke."""
+    every = con.execute(PLANTS).df()
+    every = every[every["map"].isin(SITES)].reset_index(drop=True)
+    earlier, _ = split(every.assign(site=nearest(every, "plant_x", "plant_y")), cut)
+    return earlier.groupby(["league", "map"]).site.agg(lambda s: s.mode().iloc[0]).rename("usual")
 
 
-def run(smokes, cut):
-    """Makes the calls from earlier matches only, then scores them on later ones, per league."""
+def accuracy(rows):
+    return {"known": len(rows), "series": int(rows.series.nunique()), "right": int((rows.site == rows.call).sum()),
+            "usual": int((rows.site == rows.usual).sum())}
+
+
+def run(con, smokes, cut):
+    """Shows a coach only what earlier matches gave, then scores those calls on later matches, per league."""
     train, test = split(smokes, cut)
-    table = calls(train)
-    later = called(test, table, breakers(train, table))
-    later = later[~later.breaks]
-    known = train[train.site.notna()]
-    usual = known.groupby(["league", "map"]).site.agg(lambda s: s.mode().iloc[0]).rename("usual")
+    earlier = called(train, calls(train))
+    table = earlier[[*SPOT, "call"]].drop_duplicates()
+    later = called(test, table).merge(trusted(earlier), on=[*SPOT, "team"]).join(usual_sites(con, cut), on=["league", "map"])
     out = {}
-    for league, rows in later.join(usual, on=["league", "map"]).groupby("league"):
-        planted = rows[rows.site.notna()]
-        if planted.series.nunique() < 2:
+    for league, rows in later.groupby("league"):
+        known = rows[rows.site.notna()]
+        if known.series.nunique() < 2:
             continue
-        right, usually = planted.site == planted.call, planted.site == planted.usual
-        warning = planted.plant_t - planted.t
-        early = warning >= 20
+        better = (known.site == known.call).astype(float) - (known.site == known.usual).astype(float)
         out[league] = {
-            **plants(rows), "usual": int(usually.sum()), "plantedSeries": int(planted.series.nunique()),
-            "overUsual": gap(right.astype(float) - usually.astype(float), planted.series),
-            "warning": float(warning.median()), 
-            "early": {"planted": int(early.sum()), "right": int(right[early].sum()), "usual": int(usually[early].sum())},
-            "readiness": readiness(rows), "readyGap": ready_gap(rows),
+            **plants(rows), "all": accuracy(known), "early": accuracy(known[known.plant_t - known.t >= EARLY_SECONDS]),
+            "overUsual": gap(better, known.series), "readiness": readiness(rows), "readyGap": ready_gap(rows),
+            "moved": movement(rows), "movedGap": joined_gap(rows),
         }
     return {"cutoff": str(cut.date()), "leagues": out}
 
@@ -226,7 +298,7 @@ def run(smokes, cut):
 def main():
     argparse.ArgumentParser(description="Does the first smoke name the site, and does reacting pay?").parse_args()
     with connect() as con:
-        result = run(load(con), cutoff(con))
+        result = run(con, load(con), cutoff(con))
         save(con, "answers", result)
     print(json.dumps(result, indent=1))
 

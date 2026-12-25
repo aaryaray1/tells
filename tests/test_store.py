@@ -5,7 +5,7 @@ import duckdb
 import pandas as pd
 import pytest
 
-from tells.store import build
+from tells.store import build, generation
 
 
 @pytest.fixture(scope="module")
@@ -46,6 +46,8 @@ def inputs(tmp_path_factory):
                 rows["kills"].append({**round_key, "valid": valid, "killer": "player-0", "victim": "player-5"})
                 rows["revives"].append({**round_key, "valid": valid, "player": "player-5", "t": 40.0})
 
+        tables.mkdir()
+        (tables / "part.done").write_text("made up")
         with duckdb.connect() as con:
             for name, records in rows.items():
                 folder = tables / name
@@ -132,6 +134,21 @@ def test_opponent_winner_and_composition_for_each_teammate(store, team, opponent
          (team == "team-a") == ((session, number) in {(1, 1), (2, 2)}), composition)
         for session in (1, 2) for number in (1, 2) for player in players
     ]
+
+
+def test_an_unfinished_series_is_refused(inputs):
+    tables, data = inputs()
+    (tables / "part.done").unlink()
+    with duckdb.connect() as con, pytest.raises(RuntimeError, match="not finished"):
+        build(con, tables, data)
+
+
+def test_changed_match_dates_make_a_new_generation(inputs):
+    tables, data = inputs()
+    before = generation(tables, data)
+    games = data / "meta" / "games.csv"
+    games.write_text(games.read_text(encoding="utf-8").replace("2026-01-01", "2026-03-01"), encoding="utf-8")
+    assert generation(tables, data) != before
 
 
 def test_unknown_cast_is_retained_with_null_kind(store):

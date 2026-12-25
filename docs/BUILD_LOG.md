@@ -17,30 +17,18 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 - First version held a whole match in memory to split feed sessions. 40 matches took 85s. Streaming instead took 35s.
 - `junie "task"` failed with "Incorrect function" in a terminal without a console. Piping the task through standard input works.
 
-**Measured**
-- On the first 40 matches: 200 of 200 team scores and 1000 of 1000 player kill totals equal the official box score.
-- In a random 48 matches, 14 rounds were started and then rolled back.
-
-- First full run, 857 matches: 41,389 usable rounds, 1,200 dropped. Every mismatch with the official totals was in a game with a dropped round.
-- 1,158 of those drops were our bug. Teams list substitutes as `inactive`, and the code demanded exactly 10 players.
+**Checked**
+- Measured results are kept out of this public file, because they come from the match data. The extractor compares its team scores and player kills with the official totals on every run.
+- Many dropped rounds were our bug. Teams list substitutes as `inactive`, and the code demanded exactly 10 players.
 
 **Handoffs**
 - Junie, task 01: classified all 96 ability IDs with 38 tests, stayed inside its two files, and listed the ambiguous choices. Accepted unchanged.
-- Codex, three reviews, 9 findings: 8 fixed. One rejected: it worried the last full snapshot could hold stale totals, and the full run showed no such mismatch.
+- Codex, three reviews, 9 findings: 8 fixed. One rejected: it worried the last full snapshot could hold stale totals, and the full run did not show that.
 
-**Go/no-go prototype** (before the substitute fix, so to be repeated)
-- Attack site from the first 10 seconds, later matches only, planted rounds only: model 66.1%, site most attackers are nearest to 56.4%, map's most common site 48.0%, team's own favourite site 46.6%. n = 8,085.
-- Placeable habits, earlier matches against later ones: seen in 70%+ of rounds, later 65%. Seen in 50-70%, later 46%. Seen in 30-50%, later 28%.
-- Squared error against later rates, placeables: raw rate 0.0458, league average 0.0665, blend of both 0.0338.
-- Operator positions did not hold up, but only 37 habits had enough rounds to test.
-
-**Corrected results** (all 857 matches, substitutes handled; these replace the prototype numbers)
-- Valid sessions: 3,966 of 3,966 team scores and 19,874 of 19,879 player kill totals equal the official ones. 40,595 rounds in the database.
-- The prototype's league average included later matches. The backtest now uses one calendar cutoff, 2026-02-26, and nothing after it.
-- Placeables, 435 habits from 63 players: seen in 70%+ of rounds, later 63%. Seen in 50-70%, later 44%. Seen in 30-50%, later 29%.
-- Placeables, squared error on later rates: raw 0.0452, league 0.0487, blend 0.0326. That is 28% below raw (95% interval 21-35%, resampling players).
-- Recon is the exception: the league average alone (0.0297) beats the blend (0.0364). Where a player scouts from says little about that player.
-- Operator: 12 habits with enough rounds. Too few to conclude anything.
+**Go/no-go test**
+- Tested whether habits and early positions predict later matches, against simple baselines, then repeated it after the substitute fix.
+- The prototype's league average included later matches. The backtest now uses one calendar cutoff and nothing after it.
+- Results stay in `.cache/`, made by `python -m tells.backtest` and `python -m tells.sites`.
 
 **Also went wrong**
 - Claude read a finished waiting loop as a finished rebuild and ran the backtest on half-written tables. It was caught by a missing file error and run again.
@@ -49,9 +37,7 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 - Junie, task 02: habit statistics accepted unchanged. It found a case the spec had missed, zero rounds with zero weight, and made it an error.
 
 - Junie, task 03: 13 passing tests plus 7 written to fail, each proving a real flaw in Claude's code. Three let later matches influence the backtest. All 7 are fixed and now pass, 92 tests in total.
-- After those fixes the placeables result held: 430 habits from 62 players, blend 0.0326 against raw 0.0453, 28% lower (22-35%).
-
-**Site prediction, corrected data:** first 10 seconds 66.4%, nearest site 56.5%, map's most common site 48.3%, team's favourite site 46.8%. n = 8,254 planted rounds. Still a prototype script outside the repo.
+- The habit test was rerun after those fixes.
 
 **In my words**
 
@@ -80,8 +66,10 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 - One of Claude's fixes for that review made the site test crash, and Claude first compared its old results with themselves. A missing league on a screenshot gave it away, and a test now runs the whole thing.
 - Codex's next review found 15 more. The main ones: the habit test scored a different set of forecasts from the ones on screen, a revived player's ability could count as lost, and Mirror treated two teams in one match as unrelated.
 - Saved test results now carry the data and code they came from. A screen says it is untested when they don't match.
-- Answer it: names the site from an opponent's first smoke and suggests how many defenders to send. Traps were tried first and dropped, because they didn't name the site better than guessing. Results stay in `.cache/answer_test.json`, made by `python -m tells.answers`.
+- Answer it: names the likely site from an opponent's first smoke, and shows where defenders stood. Other kinds of utility were tried first. Results stay in `.cache/answer_test.json`, made by `python -m tells.answers`.
 - Its test totals changed between two runs of the same code. Claude noticed on a screenshot. The cause was two smokes at the same moment in one round, picked in random order.
+- Codex's review of Answer it found 18 problems. The main one: Claude's headline accuracy included calls the screen would never have shown a coach. The test now follows the screen's own rules.
+- The first version told coaches to send help. The count couldn't tell defenders who moved from ones already standing there, so that instruction was removed.
 
 **Handoffs**
 - Junie, task 04, first run stopped after opening its files, cause unknown. The second run delivered 21 tests, 4 written to fail.
