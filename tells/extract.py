@@ -109,12 +109,10 @@ def extra_casts(extra, rounds):
             continue
         if any(low <= at <= high for low, high in ordered[i].undone):
             continue
-        spot = aimed(cast)
-        if spot:
-            yield {
-                "game": ordered[i].game, "round": ordered[i].number, "t": at - ordered[i].live,
-                "player": cast["player_id"], "ability": cast["ability"], "in_feed": False,
-            } | spot
+        yield {
+            "game": ordered[i].game, "round": ordered[i].number, "t": at - ordered[i].live,
+            "player": cast["player_id"], "ability": cast["ability"], "in_feed": False,
+        } | (aimed(cast) or {"x": None, "y": None, "vx": None, "vy": None})
 
 
 def official_checks(replay, rounds):

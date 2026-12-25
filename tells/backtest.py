@@ -33,7 +33,9 @@ EVENTS = {
 QUERY = """
 with chances as ({chances}),
 events as ({events}),
-split as (select *, min(began) over (partition by series) >= $cut as later from chances),
+spans as (select series, min(began) as series_began, max(began) as series_ended from round_info group by series),
+split as (select chances.*, series_began >= $cut as later from chances join spans using (series)
+          where series_ended < $cut or series_began >= $cut),
 rounds as (select {setup}, count(*) filter (not later) as n0, count(*) filter (later) as n1
            from split group by all),
 hits as (select {setup}, cx, cy, count(*) filter (not later) as k0, count(*) filter (later) as k1
@@ -52,12 +54,6 @@ where r.n0 >= $earlier and r.n1 >= $later and lh.k > 0
 
 def cutoff(con, share=0.7):
     return con.execute("select quantile_disc(began, $s) from round_info", {"s": share}).fetchall()[0][0]
-
-
-def later_leagues(con, cut):
-    """Names the leagues the held-out matches come from."""
-    query = f"select distinct {LEAGUE} as league from round_info where began >= $cut order by league"
-    return [r[0] for r in con.execute(query, {"cut": cut}).fetchall()]
 
 
 def habits(con, kind, cut, cell=1000, earlier=10, later=8):

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { apiUrl, useApi } from "./api";
 import type { Lean, MapShape, Method, SiteReads } from "./api";
 import { Board } from "./Board";
-import { capital, percent, plural } from "./format";
+import { capital, leagueNote, percent, plural } from "./format";
 
 const THIN = 10;
 const METHODS: [Method, string][] = [
@@ -63,7 +63,7 @@ function TestResult({ test, map }: { test: Test; map: string }) {
       {!here && <p><strong>Not tested on {capital(map)}.</strong> It has too few planted rounds on one side of the test date.</p>}
       <p>
         {here ? `On ${capital(map)}, checked` : `On the ${tested} we could test, checked`} on {plural(shown.rounds, "later planted round")} from{" "}
-        {plural(shown.series, "series", "series")} the forecast never saw, all in {test.leagues.join(" and ")}. How often each method named the right site:
+        {plural(shown.series, "series", "series")} the forecast never saw. {leagueNote(shown.leagues)} How often each method named the right site:
       </p>
       <dl>
         {METHODS.map(([key, name]) => (

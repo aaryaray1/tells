@@ -58,7 +58,7 @@ export type OperatorProfile = {
 export type SiteShare = { site: string; hits: number; othersHits: number; others: number | null };
 export type Lean = { lean: string; rounds: number; maps: number; othersRounds: number; othersMaps: number; sites: SiteShare[] };
 export type Method = "league" | "team" | "lean" | "general" | "table" | "model";
-export type SiteScore = Record<Method | "rounds" | "series" | "withPeers", number> & { correct: Record<Method, number> };
+export type SiteScore = Record<Method | "rounds" | "series" | "withPeers", number> & { correct: Record<Method, number>; leagues?: string[] };
 
 export type SiteReads = {
   sample: Sample;
@@ -73,19 +73,18 @@ export type SiteReads = {
   centres: Record<string, [number, number]>;
   test: {
     cutoff: string;
-    leagues: string[];
     overall: SiteScore;
     maps: Record<string, SiteScore>;
     tableOverGeneral: { gain: number; low: number; high: number };
   } | null;
 };
 
-export type Comparison = {
-  hits: number;
-  chances: number;
-  maps: number;
-  rate: number | null;
-  peers: number | null;
+export type Counts = { hits: number; chances: number; rounds: number; maps: number; rate: number | null };
+export type Brief = Counts & { peers: number | null; others: Counts };
+
+export type Comparison = Brief & {
+  matched: number;
+  matchedRate: number | null;
   low: number | null;
   high: number | null;
   verdict: "worse" | "better" | "level" | "thin";
@@ -95,12 +94,13 @@ export type MirrorMetric = {
   metric: "untraded" | "early" | "unused";
   here: Comparison;
   everywhere: Comparison;
-  people: { player: string; name: string; hits: number; chances: number; rate: number; peers: number }[];
+  people: (Brief & { player: string; name: string })[];
   heat: Cell[];
-  abilities: { ability: string; hits: number; chances: number; peers: number }[];
+  abilities: (Brief & { ability: string })[];
 };
 
 export type MirrorTest = {
+  leagues?: string[];
   teams: number;
   correlation: number;
   low: number;
@@ -116,7 +116,7 @@ export type Mirror = {
   heatSize: number;
   tradeSeconds: number;
   earlySeconds: number;
-  test: { cutoff: string; leagues: string[]; metrics: Record<MirrorMetric["metric"], MirrorTest | null> } | null;
+  test: { cutoff: string; metrics: Record<MirrorMetric["metric"], MirrorTest | null> } | null;
 };
 
 export type EvidenceRow = {
@@ -151,7 +151,11 @@ export function useApi<T>(url: string | null): Loaded<T> {
     if (!url) return;
     const control = new AbortController();
     fetch(url, { signal: control.signal })
-      .then((reply) => (reply.ok ? reply.json() : Promise.reject(new Error(`The server answered ${reply.status}`))))
+      .then(async (reply) => {
+        if (reply.ok) return reply.json();
+        const { detail } = await reply.json().catch(() => ({ detail: null }));
+        throw new Error(typeof detail === "string" ? detail : `The server answered ${reply.status}`);
+      })
       .then((data: T) => setState({ url, data, loading: false }))
       .catch((problem: Error) => {
         if (problem.name !== "AbortError") setState({ url, error: problem.message, loading: false });

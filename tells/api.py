@@ -2,6 +2,7 @@ import json
 from functools import lru_cache
 from typing import Annotated, Literal
 
+import duckdb
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 
@@ -50,7 +51,10 @@ def early_reads(name):
 @lru_cache(maxsize=1)
 def mirror_tables():
     with database().cursor() as con:
-        return mirror.load(con)
+        try:
+            return mirror.load(con)
+        except duckdb.CatalogException as problem:
+            raise HTTPException(503, "The match database is out of date. Run python -m tells.store, then restart") from problem
 
 
 def saved(path):

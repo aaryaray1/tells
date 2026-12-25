@@ -71,11 +71,12 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 
 **Built, continued**
 - Mirror: the same report on Cloud9, with untraded deaths, early deaths and utility lost at death. Each is compared with teams in the same league on the same maps and sides.
-- Five measures were tried first. Taking the first death and dying repeatedly in one spot did not clearly carry over to later matches, so both were dropped. Results stay in `.cache/mirror_test.json`, made by `python -m tells.mirror`.
+- Candidate measures were screened on whether they carry over to later matches. The same matches are shown in the "Does it last?" panel, so it is labelled exploratory. Results stay in `.cache/mirror_test.json`, made by `python -m tells.mirror`.
 
 **Went wrong, continued**
-- Mirror first compared Cloud9 with every team, and most of those play Game Changers. Using same-league teams changed Cloud9's result. Claude found this while checking whether a finding was real.
-- The matches held out for testing are all Game Changers, because the VCT matches are older. Both test panels now say so.
+- Mirror first compared teams across leagues. Claude caught it while checking whether a finding was real, and peers now come from the same league.
+- Codex then found 18 problems. The main ones: abilities held in twos counted as single, casts without a position were lost, one peer was enough for a verdict, and the habit backtest could see a later map of a series that spans the cutoff.
+- Test panels now name the leagues their matches come from.
 
 **Handoffs**
 - Junie, task 04, first run stopped after opening its files, cause unknown. The second run delivered 21 tests, 4 written to fail.

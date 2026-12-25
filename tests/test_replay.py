@@ -131,16 +131,29 @@ def test_positions_skip_repeats_dead_players_and_finished_rounds(feed):
     assert len(feed.replay.round.positions) == 11
 
 
-def test_revived_player_is_recorded_again_on_the_same_spot(feed):
+def seen_at(feed, x):
+    r = feed.replay.round
+    return [round(p["at"] - r.live) for p in r.positions if p["player"] == "B0" and p["x"] == x]
+
+
+@pytest.mark.parametrize(("target", "x"), [({"id": "B0"}, 7), ({"id": "B0", "state": {"game": {"position": {"x": 9, "y": 0}}}}, 9)])
+def test_revived_player_is_recorded_when_revived(feed, target, x):
     feed.move(32, "B0", 7)
     feed.kill(33)
-    feed.move(34, "B0", 7)
+    feed.send(35, "player-revived-player", {"id": "B1"}, target)
+    assert seen_at(feed, x)[-1] == 5
+
+
+def test_undone_revive_and_kill_leave_no_stale_position(feed):
+    feed.move(32, "B0", 7)
+    feed.kill(33)
     feed.send(35, "player-revived-player", {"id": "B1"}, {"id": "B0"})
-    feed.move(36, "B0", 7)
-    r = feed.replay.round
-    assert [p["at"] - r.live for p in r.positions if p["player"] == "B0" and p["x"] == 7] == [2, 6]
+    feed.move(36, "B0", 8)
     feed.send(37, "player-!revived-player", {"id": "B1"}, {"id": "B0"})
-    assert [p["at"] - r.live for p in r.positions if p["player"] == "B0" and p["x"] == 7] == [2]
+    assert (seen_at(feed, 7), seen_at(feed, 8)) == ([2], [])
+    feed.kill(38, undo=True)
+    feed.move(39, "B0", 8)
+    assert seen_at(feed, 8) == [9]
 
 
 def test_round_without_a_winner_is_not_usable(feed):
@@ -211,6 +224,9 @@ def test_supplement_casts_from_an_undone_period_are_left_out(feed):
 
     kept = list(extra_casts([cast(70), cast(85), cast(95), cast(110)], [feed.replay.round]))
     assert [round(c["t"]) for c in kept] == [-30, -5, 10]
+    blind = cast(112) | {"quality": "missing", "interpolated": None}
+    kept = list(extra_casts([blind], [feed.replay.round]))
+    assert [(round(c["t"]), c["x"], c["vy"]) for c in kept] == [(12, None, None)]
 
 
 def test_latest_validity_wins_even_in_a_partial_state(feed):

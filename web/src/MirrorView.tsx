@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { apiUrl, useApi } from "./api";
-import type { Comparison, MapShape, Mirror, MirrorMetric, MirrorTest } from "./api";
+import type { Brief, Comparison, Counts, MapShape, Mirror, MirrorMetric, MirrorTest } from "./api";
 import { Board } from "./Board";
-import { capital, percent, plural } from "./format";
+import { capital, leagueNote, percent, plural } from "./format";
 
 const NAMES: Record<MirrorMetric["metric"], { title: string; heat: string }> = {
   untraded: { title: "Deaths nobody trades", heat: "Rounds with an untraded death here" },
@@ -19,64 +19,81 @@ const ORDER: Comparison["verdict"][] = ["worse", "level", "thin", "better"];
 
 const points = (gap: number) => `${Math.abs(gap * 100).toFixed(1)} points`;
 
-function Row({ label, data }: { label: string; data: Comparison }) {
-  if (data.rate === null || data.peers === null) return <p className="note">{label}: no rounds.</p>;
+const versus = (gap: number) =>
+  Math.abs(gap) < 0.0005 ? "level with others" : `${points(gap)} ${gap > 0 ? "worse" : "better"} than others`;
+const sizes = (c: Counts, unit: string) =>
+  `${plural(c.chances, unit, unit === "ability" ? "abilities" : `${unit}s`)}, ${plural(c.rounds, "round")}, ${plural(c.maps, "map")}`;
+
+function Row({ label, data, unit }: { label: string; data: Comparison; unit: string }) {
+  if (data.rate === null) return <p className="note">{label}: no rounds.</p>;
+  const partial = data.peers !== null && data.matched < data.chances;
   return (
     <div className="mirror-row">
       <span>{label}</span>
       <span className="read-track">
         <i style={{ width: percent(data.rate) }} />
-        <span className="bar-others" style={{ left: percent(data.peers) }} />
+        {data.peers !== null && <span className="bar-others" style={{ left: percent(data.peers) }} />}
       </span>
       <span className="read-count"><b>{percent(data.rate)}</b> {data.hits} of {data.chances}</span>
-      <small>{VERDICTS[data.verdict]}. Others {percent(data.peers)}. Over {plural(data.maps, "map")}</small>
+      <small>
+        {VERDICTS[data.verdict]}. This team: {sizes(data, unit)}.{" "}
+        {data.peers === null
+          ? "No other team in this league to compare with."
+          : `Others ${percent(data.peers)}, matched to this team's mix, from ${sizes(data.others, unit)}.`}
+        {partial && ` Compared on ${data.matched} of ${data.chances}, where this team is at ${percent(data.matchedRate ?? 0)}.`}
+      </small>
     </div>
   );
 }
 
-function lasting(test: MirrorTest, leagues: string[]) {
-  const later = test.worstLater <= 0 ? "no worse than others" : `${points(test.worstLater)} worse`;
-  return `Does it last? The ${test.worstTeams} worst of ${test.teams} teams were ${points(test.worstEarlier)} worse than others in earlier matches, and ${later} in later ones. Checked on ${leagues.join(" and ")} teams only.`;
+function Breakdown({ caption, head, rows, unit }: {
+  caption: string; head: string; rows: (Brief & { key: string; name: string })[]; unit: string;
+}) {
+  return (
+    <table className="evidence">
+      <caption>{caption}</caption>
+      <thead><tr><th>{head}</th><th>This team</th><th>Others</th><th>Others' sample</th></tr></thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.key}>
+            <td>{r.name}</td><td>{r.hits} of {r.chances}, {plural(r.maps, "map")}</td>
+            <td>{r.peers === null ? "None" : percent(r.peers)}</td><td>{sizes(r.others, unit)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
 }
 
-function Metric({ data, map, open, onOpen, test, leagues, rule }: {
-  data: MirrorMetric; map: string; open: boolean; onOpen: () => void; test?: MirrorTest | null; leagues: string[]; rule: string;
+function lasting(test: MirrorTest) {
+  return `Does it last? The ${test.worstTeams} lowest-ranked of ${test.teams} teams were ${versus(test.worstEarlier)} in earlier matches, and ${versus(test.worstLater)} in later ones. ${test.low > 0 ? "Earlier and later results are linked across teams." : "There is no clear link between earlier and later results across teams."} ${leagueNote(test.leagues)} This is exploratory: the same later matches helped pick these measures.`;
+}
+
+function Metric({ data, map, open, onOpen, test, rule }: {
+  data: MirrorMetric; map: string; open: boolean; onOpen: () => void; test?: MirrorTest | null; rule: string;
 }) {
   const words = NAMES[data.metric];
+  const unit = data.metric === "unused" ? "ability" : "death";
   return (
     <li>
       <button type="button" className="mirror-head" aria-expanded={open} onClick={onOpen}>
         <h3>{words.title}</h3>
         <span className={`verdict is-${data.everywhere.verdict}`}>{VERDICTS[data.everywhere.verdict]}</span>
       </button>
-      <Row label="All maps" data={data.everywhere} />
-      <Row label={capital(map)} data={data.here} />
+      <Row label="All maps" data={data.everywhere} unit={unit} />
+      <Row label={capital(map)} data={data.here} unit={unit} />
       {open && (
         <div className="mirror-more">
           <p>{rule}</p>
           {data.people.length > 0 && (
-            <table className="evidence">
-              <caption>By player on {capital(map)}</caption>
-              <thead><tr><th>Player</th><th>Seen</th><th>Other teams</th></tr></thead>
-              <tbody>
-                {data.people.map((p) => (
-                  <tr key={p.player}><td>{p.name}</td><td>{p.hits} of {p.chances}</td><td>{percent(p.peers)}</td></tr>
-                ))}
-              </tbody>
-            </table>
+            <Breakdown caption={`By player on ${capital(map)}`} head="Player" unit={unit}
+              rows={data.people.map((p) => ({ ...p, key: p.player }))} />
           )}
           {data.abilities.length > 0 && (
-            <table className="evidence">
-              <caption>Abilities lost most often, compared with others</caption>
-              <thead><tr><th>Ability</th><th>Never used</th><th>Others</th></tr></thead>
-              <tbody>
-                {data.abilities.map((a) => (
-                  <tr key={a.ability}><td>{a.ability}</td><td>{a.hits} of {a.chances}</td><td>{percent(a.peers)}</td></tr>
-                ))}
-              </tbody>
-            </table>
+            <Breakdown caption={`Abilities lost most on ${capital(map)}, compared with others`} head="Ability" unit={unit}
+              rows={data.abilities.map((a) => ({ ...a, key: a.ability, name: a.ability }))} />
           )}
-          {test && <p className="note">{lasting(test, leagues)}</p>}
+          {test && <p className="note">{lasting(test)}</p>}
         </div>
       )}
     </li>
@@ -94,9 +111,9 @@ export function MirrorView({ filters, shape, team }: {
   const current = metrics.find((m) => m.metric === picked) ?? metrics[0];
   const worse = metrics.filter((m) => m.everywhere.verdict === "worse");
   const rules: Record<MirrorMetric["metric"], string> = {
-    untraded: `No teammate killed the killer within ${data?.tradeSeconds ?? 5} seconds.`,
-    early: `Killed in the first ${data?.earlySeconds ?? 20} seconds after the barriers drop.`,
-    unused: "Held when the barriers dropped and not cast before dying. Only abilities bought as a single charge are counted.",
+    untraded: `Killed by an enemy, and no teammate killed that enemy within ${data?.tradeSeconds ?? 5} seconds.`,
+    early: `Died in the first ${data?.earlySeconds ?? 20} seconds after the barriers dropped, for any reason.`,
+    unused: "Held when the barriers dropped and not cast before the player's last death of the round. Only abilities that come one at a time are counted.",
   };
 
   return (
@@ -124,7 +141,7 @@ export function MirrorView({ filters, shape, team }: {
             <ol className="reads">
               {metrics.map((m) => (
                 <Metric key={m.metric} data={m} map={shape.map} open={m === current} onOpen={() => setPicked(m.metric)}
-                  test={data.test?.metrics[m.metric]} leagues={data.test?.leagues ?? []} rule={rules[m.metric]} />
+                  test={data.test?.metrics[m.metric]} rule={rules[m.metric]} />
               ))}
             </ol>
           </>

@@ -6,6 +6,9 @@ export const capital = (text: string) => text.charAt(0).toUpperCase() + text.sli
 
 export const plural = (count: number, word: string, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
 
+export const leagueNote = (leagues?: string[]) =>
+  leagues?.length ? `All of them are ${leagues.join(" and ")} matches.` : "League coverage unavailable.";
+
 export const sideName = (side: string) => (side === "attacker" ? "attack" : "defense");
 
 export function castTime(seconds: number) {

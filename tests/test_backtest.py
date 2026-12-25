@@ -28,7 +28,7 @@ def backtest_db():
             t double, x double, y double
         )
     """)
-    con.execute("create table round_info (began timestamp)")
+    con.execute("create table round_info (series varchar, began timestamp)")
     yield con
     con.close()
 
@@ -39,7 +39,7 @@ def add_round(con, player, number, day, weapon="Rifle", series=None):
         "insert into player_rounds values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [series or f"{player}-{number}", "session", 1, number, player, "Cypher", "Map", "attack", began, weapon],
     )
-    con.execute("insert into round_info values (?)", [began])
+    con.execute("insert into round_info values (?, ?)", [series or f"{player}-{number}", began])
 
 
 def add_casts(con, player, number, count=1, x=100, y=100):
@@ -216,3 +216,11 @@ def test_missing_other_players_does_not_imply_zero_rate(backtest_db):
     con.execute("insert into positions values ('alpha-1', 'session', 1, 1, 'alpha', 10, 100, 100)")
     frame = habits(con, "operator", datetime(2025, 1, 4), earlier=2, later=2)
     assert pd.isna(frame.iloc[0].others)
+
+def test_series_spanning_the_cutoff_is_in_neither_half(utility_data):
+    before = habits(utility_data, "placeable", datetime(2025, 1, 4), earlier=2, later=2)
+    add_round(utility_data, "alpha", 6, 2, series="span")
+    add_round(utility_data, "alpha", 7, 5, series="span")
+    after = habits(utility_data, "placeable", datetime(2025, 1, 4), earlier=2, later=2)
+    order = ["player", "cx", "cy"]
+    pd.testing.assert_frame_equal(before.sort_values(order, ignore_index=True), after.sort_values(order, ignore_index=True))

@@ -83,7 +83,8 @@ def test_heat_counts_a_round_once_per_cell():
 def database():
     con = duckdb.connect()
     con.execute("""create table round_info(series varchar, session bigint, game varchar, round bigint, map varchar,
-                   attack varchar, began timestamptz, plant_t double, plant_x double, plant_y double)""")
+                   attack varchar, began timestamptz, plant_t double, plant_x double, plant_y double,
+                   event varchar default 'VCT')""")
     con.execute("""create table player_rounds(series varchar, session bigint, game varchar, round bigint, player varchar,
                    team varchar, side varchar, map varchar, agent varchar, patch varchar, composition varchar,
                    began timestamptz)""")
@@ -98,7 +99,7 @@ def database():
         [("x", 30, ax, ay), ("x", 14, ax, ay), ("x", None, None, None), ("y", 40, bx, by)], start=1
     ):
         key = ("s", 1, "1", number)
-        con.execute("insert into round_info values (?,?,?,?,'ascent',?,'2026-01-01',?,?,?)", (*key, team, plant_t, px, py))
+        con.execute("insert into round_info values (?,?,?,?,'ascent',?,'2026-01-01',?,?,?,'VCT')", (*key, team, plant_t, px, py))
         for player, side, squad in ((f"{team}1", "attacker", team), ("d1", "defender", "d")):
             con.execute("insert into player_rounds values (?,?,?,?,?,?,?,'ascent','sova','1','sova','2026-01-01')",
                         (*key, player, squad, side))
@@ -136,7 +137,7 @@ def test_casts_use_the_last_position_known_when_thrown():
 
 def test_series_dates_cover_maps_and_rounds_without_a_plant():
     con = database()
-    con.execute("insert into round_info values ('s',1,'2',1,'bind','x','2026-03-01',null,null,null)")
+    con.execute("insert into round_info values ('s',1,'2',1,'bind','x','2026-03-01',null,null,null,'VCT')")
     rounds, _ = sites.early_reads(con, "ascent")
     assert set(rounds.series_ended.dt.strftime("%m")) == {"03"}
 
@@ -150,6 +151,25 @@ def test_plants_without_a_known_spot_still_count_as_planted():
 
 def test_run_without_enough_rounds_reports_nothing():
     assert sites.run(database()) is None
+
+
+def test_run_names_the_leagues_of_the_scored_rounds(monkeypatch):
+    con = duckdb.connect()
+    con.execute("create table seed as select range as i, 'g' || range as series, 1 as session, '1' as game, 1 as round from range(60)")
+    con.execute("""create table round_info as select series, session, game, round, 'ascent' as map, 'x' as attack,
+                   timestamptz '2026-01-01' + to_days(i::int) as began, 30.0 as plant_t, if(i % 2 = 0, $ax, $bx) as plant_x,
+                   if(i % 2 = 0, $ay, $by) as plant_y, if(i < 30, 'VCT Americas', 'Game Changers NA') as event from seed""",
+                dict(zip(("ax", "ay", "bx", "by"), (*sites.SITES["ascent"]["A"], *sites.SITES["ascent"]["B"]), strict=True)))
+    con.execute("""create table player_rounds as select series, session, game, round, 'x1' as player, 'x' as team,
+                   'attacker' as side, map, began from round_info""")
+    con.execute("""create table positions as select series, session, game, round, 'x1' as player, 9.0 as t,
+                   plant_x as x, plant_y as y from round_info""")
+    con.execute("create table casts as select *, 'x1' as player, 5.0 as t, 0.0 as x, 0.0 as y from seed where i < 0")
+    con.execute("create table kills as select *, 5.0 as t, 'x1' as victim from seed where i < 0")
+    monkeypatch.setattr(sites, "MIN_TRAIN", 20)
+    result = sites.run(con)
+    assert result["overall"]["leagues"] == result["maps"]["ascent"]["leagues"] == ["Game Changers"]
+    assert result["overall"]["correct"]["lean"] == result["overall"]["rounds"] > 0
 
 
 def test_site_reads_report_every_attack_round_and_respect_filters():

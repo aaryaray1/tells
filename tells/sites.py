@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier
 
-from tells.backtest import cutoff, later_leagues
+from tells.backtest import LEAGUE, cutoff
 from tells.config import CACHE_DIR
 from tells.habits import expected_rate
 from tells.scout import ROUND_KEY, rows, sample
@@ -36,9 +36,9 @@ SITES = {
     "sunset": {"A": (1000, 3200), "B": (-600, -5850)},
 }
 
-PLANTS = """
+PLANTS = f"""
 with spans as (select series, min(began) as series_began, max(began) as series_ended from round_info group by series)
-select series, session, game, round, attack as team, series_began, series_ended, plant_x, plant_y
+select series, session, game, round, attack as team, {LEAGUE} as circuit, series_began, series_ended, plant_x, plant_y
 from round_info join spans using (series)
 where map = $map and plant_x is not null and plant_t >= $at + $gap
 """
@@ -203,7 +203,8 @@ def gain_interval(right, series, better, worse, draws=1000, seed=0):
 
 def score(right, series):
     return {"rounds": len(right), "series": int(pd.Series(np.asarray(series)).nunique()),
-            "withPeers": int(right["covered"].sum()), "correct": {name: int(right[name].sum()) for name in FORECASTS},
+            "leagues": sorted(right["circuit"].unique()), "withPeers": int(right["covered"].sum()),
+            "correct": {name: int(right[name].sum()) for name in FORECASTS},
             **{name: float(right[name].mean()) for name in FORECASTS}}
 
 
@@ -214,7 +215,7 @@ def split(rounds, cut):
 
 def save(result, path=RESULT_PATH):
     fresh = path.with_suffix(".new")
-    fresh.write_text(json.dumps(result, indent=1), encoding="utf-8")
+    fresh.write_text(json.dumps(result, indent=1, allow_nan=False), encoding="utf-8")
     fresh.replace(path)
 
 
@@ -227,14 +228,14 @@ def run(con, at=READ_AT):
         if len(train) < MIN_TRAIN or test.empty:
             continue
         picks = forecast(train, test, list(centres))
-        right = picks.assign(series=test.series, **{f: picks[f] == test.site for f in FORECASTS})
+        right = picks.assign(series=test.series, circuit=test.circuit, **{f: picks[f] == test.site for f in FORECASTS})
         maps[name] = score(right, right.series)
         results.append(right)
     if not results:
         return None
     every = pd.concat(results, ignore_index=True)
     return {
-        "at": at, "cutoff": str(cut.date()), "leagues": later_leagues(con, cut), "overall": score(every, every.series), "maps": maps,
+        "at": at, "cutoff": str(cut.date()), "overall": score(every, every.series), "maps": maps,
         "tableOverLean": gain_interval(every, every.series, "table", "lean"),
         "tableOverGeneral": gain_interval(every, every.series, "table", "general"),
         "tableErrorOverGeneral": gain_interval(every, every.series, "table_error", "general_error"),

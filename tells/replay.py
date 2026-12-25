@@ -193,13 +193,20 @@ class Replay:
 
     def _revive(self, event, now):
         if self.round:
-            self.round.dead.discard(event["target"]["id"])
-            self.round.last_xy.pop(event["target"]["id"], None)
+            who = event["target"]["id"]
+            self.round.dead.discard(who)
+            spot = xy((event["target"].get("state") or {}).get("game"))
+            if spot[0] is None:
+                spot = self.round.last_xy.get(who, spot)
+            if spot[0] is not None and self.round.live is not None:
+                self.round.last_xy[who] = spot
+                self.round.positions.append({"at": now, "player": who, "x": spot[0], "y": spot[1]})
 
     def _undo_revive(self, event, now):
         if self.round:
             who = event["target"]["id"]
             self.round.dead.add(who)
+            self.round.last_xy.pop(who, None)
             died = max((k["at"] for k in self.round.kills if k["victim"] == who), default=now)
             self.round.positions = [p for p in self.round.positions if p["player"] != who or p["at"] <= died]
 
