@@ -1,9 +1,11 @@
 from dataclasses import replace
+from datetime import datetime
 
 import duckdb
 import pytest
 
-from tells.scout import Filters, carry, evidence, operator, utility
+from tells.backtest import forecast_on_screen, habits
+from tells.scout import MAX_FINDINGS, Filters, carry, evidence, operator, utility
 
 
 @pytest.fixture
@@ -128,6 +130,20 @@ def test_a_team_in_two_leagues_is_compared_within_each(db):
     assert (result["leagues"], result["uncompared"]) == (["Game Changers", "VCT"], 1)
     rows = evidence(db, Filters("A", "Map"), "trapwire", (0, 0), "VCT")
     assert [r["series"] for r in rows] == ["series"]
+
+
+def test_ties_at_the_limit_pick_the_same_habits_as_the_backtest(db):
+    for n in range(10):
+        key = add_round(db, n)
+        for cell in range(MAX_FINDINGS + 5):
+            add_cast(db, key, x=cell * 1000 + 100)
+    for n in range(30):
+        add_round(db, n, player="q", team="B", series="other")
+    db.execute("create table round_info as select distinct series, began from player_rounds")
+    listed = {f["cell"] for f in utility(db, Filters("A", "Map", "defender"))["findings"]}
+    scored = forecast_on_screen(habits(db, "placeable", datetime(2027, 1, 1), later=0))
+    assert len(listed) == MAX_FINDINGS
+    assert listed == set(zip(scored.cx, scored.cy, strict=True))
 
 
 def test_too_few_peers_give_no_forecast(db):

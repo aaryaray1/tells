@@ -150,6 +150,7 @@ export type Tally = { rounds: number; maps: number; series: number };
 export type Plants = Tally & { planted: number; known: number; right: number };
 export type Won = Tally & { held: number };
 export type Gap = { gain: number; low: number; high: number };
+export type MapGap = Gap & { chosen: Tally; rest: Tally };
 export type Accuracy = { known: number; series: number; right: number; usual: number };
 export type Movement = Record<"joined" | "stayed", Won>;
 export type Readiness = Record<"few" | "ready" | "many", Won>;
@@ -164,6 +165,7 @@ export type Answer = {
   time: number;
   call: string;
   breaks: boolean;
+  basis: Plants;
   theirs: Plants;
   others: Plants;
   warning: number | null;
@@ -181,9 +183,9 @@ export type AnswerTest = Plants & {
   early: Accuracy;
   overUsual: Gap;
   readiness: Readiness;
-  readyGap: Gap | null;
+  readyGap: MapGap | null;
   moved: Movement;
-  movedGap: Gap | null;
+  movedGap: MapGap | null;
 };
 
 export type Answers = {

@@ -21,6 +21,7 @@ def con():
         con.execute(f"create table casts({KEY}, player varchar, ability varchar, kind varchar, t double, x double, y double)")
         con.execute(f"create table positions({KEY}, player varchar, t double, x double, y double)")
         con.execute(f"create table kills({KEY}, t double, victim varchar)")
+        con.execute(f"create table revives({KEY}, player varchar, t double)")
         con.execute("create table teams(team varchar, name varchar)")
         yield con
 
@@ -76,6 +77,31 @@ def test_a_round_that_ended_before_the_count_is_not_compared(con):
     assert not answers.load(con).full.iloc[0]
 
 
+def test_a_smoke_cast_after_the_round_ended_is_left_out(con):
+    add_round(con, "s", site=None, smoke=44, length=41)
+    assert answers.load(con).empty
+
+
+def test_a_dead_caster_cannot_be_spotted_unless_revived(con):
+    for series in ("dead", "revived", "later"):
+        add_round(con, series)
+    con.execute("insert into kills values ('dead',1,'1',1,8,'them0'), ('revived',1,'1',1,8,'them0'), ('later',1,'1',1,12,'them0')")
+    con.execute("insert into revives values ('revived',1,'1',1,'them0',9), ('dead',1,'1',1,'them0',11)")
+    assert set(answers.load(con).series) == {"later", "revived"}
+
+
+def test_half_a_coordinate_pair_names_no_site_and_breaks_nothing(con):
+    add_round(con, "plant")
+    add_round(con, "caster")
+    con.execute("update round_info set plant_y = null where series = 'plant'")
+    con.execute("update positions set y = null where series = 'caster' and player = 'them0'")
+    con.execute("update player_rounds set y = null where series = 'caster' and player = 'them0'")
+    smokes = answers.load(con)
+    assert list(smokes.series) == ["plant"]
+    assert (smokes.site.notna().sum(), smokes.plant_t.notna().sum()) == (0, 1)
+    assert list(answers.usual_sites(con, CUT)) == ["A"]
+
+
 def smokes(*groups):
     rows = [{"league": league, "map": "ascent", "ability": "cove", "cx": cx, "cy": 0, "team": team, "site": site, "call": "A"}
             for league, cx, team, site, n in groups for _ in range(n)]
@@ -126,6 +152,20 @@ def test_a_spot_needs_rounds_on_both_sides_before_it_backs_a_setup():
     assert not answers.backed(standing(("m", 2, 2, 10, 20), ("m", 0, 0, 10, 20)))
 
 
+def test_one_series_on_each_side_is_not_enough_evidence():
+    rows = standing(("m", 2, 2, 10, 10), ("m", 0, 0, 0, 10))
+    assert answers.backed(rows)
+    rows["series"] = rows.series.str[:3]
+    assert rows.series.nunique() == 2
+    assert not answers.backed(rows)
+    assert answers.ready_gap(rows) is None
+
+
+def test_the_gap_counts_only_maps_with_both_groups():
+    gap = answers.ready_gap(standing(("both", 2, 2, 4, 6), ("both", 0, 0, 2, 7), ("alone", 0, 0, 1, 9)))
+    assert (gap["chosen"]["rounds"], gap["rest"]["rounds"]) == (6, 7)
+
+
 def test_run_scores_only_calls_the_tab_would_have_shown(con):
     for i in range(12):
         add_round(con, f"early{i}", day=f"2026-01-{i + 1:02}")
@@ -161,6 +201,16 @@ def test_a_player_without_smokes_keeps_the_league(con):
     add_round(con, "s", event="Game Changers NA")
     empty = answers.report(con, answers.load(con), Filters("them", "ascent", player="them3"), "us")
     assert (empty["answers"], empty["sample"]["rounds"], empty["leagues"]) == ([], 1, ["Game Changers"])
+
+
+def test_a_filtered_read_still_shows_the_plants_it_rests_on(con):
+    for i in range(20):
+        add_round(con, f"a{i}")
+    for i in range(3):
+        add_round(con, f"b{i}", site=B, caster=1)
+    found = answers.report(con, answers.load(con), Filters("them", "ascent", player="them1"), "us")["answers"][0]
+    assert (found["theirs"]["right"], found["theirs"]["known"]) == (0, 3)
+    assert (found["basis"]["right"], found["basis"]["known"]) == (20, 23)
 
 
 def test_a_filter_can_reveal_that_a_player_breaks_the_pattern(con):

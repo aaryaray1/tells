@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { apiUrl, useApi } from "./api";
 import type { EvidenceRow, Finding, HabitTest, League, MapShape, Utility } from "./api";
 import { Board } from "./Board";
-import { capital, castTime, findingKey, percent, plural, sideName } from "./format";
+import { narrowed, capital, castTime, findingKey, percent, plural, sideName } from "./format";
 
 const KIND_NAMES: Record<string, string> = {
   placeable: "Traps and placeables",
@@ -96,13 +96,16 @@ function outcome(t: HabitTest) {
   return t.league < t.blend ? `${blend}, but other players' rate alone was closer still, so treat these as history more than a forecast` : blend;
 }
 
-function Checked({ test, leagues, kind }: { test: Utility["test"]; leagues: League[]; kind: string }) {
+function Checked({ test, leagues, kind, filters }: { test: Utility["test"]; leagues: League[]; kind: string; filters: Filters }) {
   if (!test) return <p className="note">The check on later matches hasn't been run for this data yet, so treat these forecasts as untested.</p>;
   const scores = Object.entries(test.kinds[kind] ?? {}) as [League, HabitTest][];
   const missing = leagues.filter((l) => !scores.some(([tested]) => tested === l));
   return (
     <p className="note">
       {missing.length > 0 && <strong>Not tested on {missing.join(" or ")} matches. </strong>}
+      {narrowed(filters) && <strong>Not tested with a player, agent, patch or lineup selected. </strong>}
+      {!filters.side && <strong>Not tested with both sides ranked together. </strong>}
+      {scores.length > 0 && (narrowed(filters) || !filters.side) && "The check covers whole teams, one side at a time. "}
       {scores.map(([league, t]) => (
         <span key={league}>
           On later {league} matches, {outcome(t)}. That covers {plural(t.habits, "habit")} by {plural(t.players, "player")},
@@ -162,7 +165,7 @@ export function UtilityView({ filters, kinds, shape, kind, onKind }: {
               than {data.leastPeers} rounds on that agent and side here, too few to compare with.
             </p>
           )}
-          {data && tells.length > 0 && <Checked test={data.test} leagues={data.leagues} kind={kind} />}
+          {data && tells.length > 0 && <Checked test={data.test} leagues={data.leagues} kind={kind} filters={filters} />}
           <ol className="habits">
             {shown.map((f, i) => {
               const key = findingKey(f);

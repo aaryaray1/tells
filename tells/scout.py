@@ -134,6 +134,11 @@ group by all
 """
 
 
+def ranking(edge, rounds, *identity):
+    """Orders habits the same way on screen and in the backtest, with no ties left to chance."""
+    return (-round(edge, 9), -rounds, *identity)
+
+
 def aim_of(row):
     if row["vx"] is None or row["vy"] is None:
         return None
@@ -152,7 +157,8 @@ def utility(con, filters, kinds=("placeable",), ability=None, least=10, size=250
         (r["cx"], r["cy"]), Habit(r["hits"], r["rounds"], r["maps"], r["peer_hits"] / max(r["peer_rounds"], 1)), r["kind"],
         {"hits": r["peer_hits"], "rounds": r["peer_rounds"], "maps": r["peer_maps"]}, r["peer_rounds"] >= least_peers,
     ) for r in found]
-    findings.sort(key=lambda f: (f.compared, f.habit.edge, f.habit.rounds), reverse=True)
+    findings.sort(key=lambda f: (not f.compared, *ranking(
+        f.habit.edge, f.habit.rounds, f.player, f.agent, f.ability, *f.cell, f.side, f.league)))
     heat = rows(con, HEAT.format(where=where, key=ROUND_KEY), shared | {"size": size})
     return {"sample": sample(con, filters), "findings": [f.as_dict() for f in findings[:limit]],
             "uncompared": len({(f.player, f.agent, f.side, f.league) for f in findings if not f.compared}),

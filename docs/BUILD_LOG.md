@@ -19,11 +19,11 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 
 **Checked**
 - Measured results are kept out of this public file, because they come from the match data. The extractor compares its team scores and player kills with the official totals on every run.
-- Many dropped rounds were our bug. Teams list substitutes as `inactive`, and the code demanded exactly 10 players.
+- Substitutes are now handled. Teams list them as `inactive`, and the code demanded exactly 10 players.
 
 **Handoffs**
 - Junie, task 01: classified all 96 ability IDs with 38 tests, stayed inside its two files, and listed the ambiguous choices. Accepted unchanged.
-- Codex, three reviews, 9 findings: 8 fixed. One rejected: it worried the last full snapshot could hold stale totals, and the full run did not show that.
+- Codex, three reviews, 9 findings: 8 fixed. One rejected, about the last full snapshot holding stale totals.
 
 **Go/no-go test**
 - Tested whether habits and early positions predict later matches, against simple baselines, then repeated it after the substitute fix.
@@ -70,6 +70,7 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 - Its test totals changed between two runs of the same code. Claude noticed on a screenshot. The cause was two smokes at the same moment in one round, picked in random order.
 - Codex's review of Answer it found 18 problems. The main one: Claude's headline accuracy included calls the screen would never have shown a coach. The test now follows the screen's own rules.
 - The first version told coaches to send help. The count couldn't tell defenders who moved from ones already standing there, so that instruction was removed.
+- The next review found 16 more. The main ones: a score for whole teams was shown beside reads filtered to one player, the Utility screen and its test could pick different habits when tied, and a match with a missing file could slip into the database.
 
 **Handoffs**
 - Junie, task 04, first run stopped after opening its files, cause unknown. The second run delivered 21 tests, 4 written to fail.

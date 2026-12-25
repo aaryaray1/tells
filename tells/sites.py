@@ -39,7 +39,7 @@ PLANTS = f"""
 with spans as (select series, min(began) as series_began, max(began) as series_ended from round_info group by series)
 select series, session, game, round, attack as team, {LEAGUE} as circuit, series_began, series_ended, plant_x, plant_y
 from round_info join spans using (series)
-where map = $map and plant_x is not null and plant_t >= $at + $gap
+where map = $map and plant_x is not null and plant_y is not null and plant_t >= $at + $gap
 """
 SPOTS = """
 with attackers as (select series, session, game, round, player from player_rounds

@@ -5,12 +5,13 @@ import pandas as pd
 
 from tells.habits import PRIOR_ROUNDS, expected_rate
 from tells.results import save
-from tells.scout import MAX_FINDINGS, MIN_PEER_ROUNDS
+from tells.scout import MAX_FINDINGS, MIN_PEER_ROUNDS, ranking
 from tells.store import LEAGUE, connect
 
 SETUP = "player, team, league, agent, map, side, ability"
 PEERS = "league, agent, map, side, ability"
 LATER = 8
+IDENTITY = ["player", "agent", "ability", "cx", "cy", "side", "league"]
 BANDS = ((0.3, 0.5), (0.5, 0.7), (0.7, 1.01))
 KINDS = ("placeable", "recon", "smoke", "stall", "flash")
 
@@ -73,10 +74,11 @@ def habits(con, kind, cut, cell=1000, earlier=10, later=LATER):
 
 
 def forecast_on_screen(frame, least_peers=MIN_PEER_ROUNDS, limit=MAX_FINDINGS):
-    """Keeps the habits the Utility screen would have listed from the earlier matches."""
+    """Keeps the habits the Utility screen would have listed for one side from the earlier matches."""
     edge = (frame.k0 + PRIOR_ROUNDS * frame.others) / (frame.n0 + PRIOR_ROUNDS) - frame.others
     kept = frame.assign(edge=edge)[(frame.k0 > 0) & (frame.peers >= least_peers) & (edge > 0)]
-    kept = kept.sort_values(["edge", "n0", "player", "agent", "ability", "cx", "cy"], ascending=[False, False, *[True] * 5])
+    order = [ranking(*row) for row in kept[["edge", "n0", *IDENTITY]].itertuples(index=False)]
+    kept = kept.iloc[sorted(range(len(kept)), key=order.__getitem__)]
     return kept.groupby(["team", "map", "side"]).head(limit)
 
 

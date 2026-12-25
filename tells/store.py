@@ -5,7 +5,7 @@ import pandas as pd
 
 from tells.abilities import CATALOGUE
 from tells.config import CACHE_DIR, DATA_DIR, ROOT
-from tells.extract import fingerprint, series_jobs
+from tells.extract import fingerprint, finished, series_jobs
 
 DB_PATH = CACHE_DIR / "tells.duckdb"
 SOURCE_TABLES = ("games", "rounds", "players", "positions", "kills", "casts")
@@ -20,7 +20,7 @@ select g.series, g.session, g.game, g.map, g.patch, g.min_x, g.min_y, g.max_x, g
 from raw_games g
 join meta_games m on m.series_id = g.series and m.game_id = g.game and m.session = g.session::varchar
 join meta_series s on s.series_id = g.series
-where g.valid
+where g.valid and lower(m.session_valid) = 'true'
 group by all;
 
 create table round_info as
@@ -88,17 +88,18 @@ def generation(tables_dir, data_dir):
 
 
 def require_complete(tables_dir):
-    """Refuses tables from a series whose extraction never finished."""
-    done = {path.stem for path in tables_dir.glob("*.done")}
-    loose = {path.stem for name in (*SOURCE_TABLES, "revives") for path in (tables_dir / name).glob("*.parquet")} - done
-    if loose or not done:
-        raise RuntimeError(f"Extraction is not finished for {len(loose) or 'any'} series. Run python -m tells.extract")
+    """Refuses tables from a series that never finished or whose files changed since, and returns what each was made from."""
+    found = {path.stem for pattern in ("*.done", "*/*.parquet") for path in tables_dir.glob(pattern)}
+    made_from = {series: finished(tables_dir, series) for series in found}
+    broken = [series for series, inputs in made_from.items() if inputs is None]
+    if broken or not found:
+        raise RuntimeError(f"Extraction is not finished for {len(broken) or 'any'} series. Run python -m tells.extract")
+    return made_from
 
 
-def require_current(tables_dir):
+def require_current(made_from):
     """Refuses a set of series that is missing matches or was made by other code or files."""
-    old = [series for series, *inputs in series_jobs()
-           if not (tables_dir / f"{series}.done").exists() or (tables_dir / f"{series}.done").read_text() != fingerprint(*inputs)]
+    old = [series for series, *inputs in series_jobs() if made_from.get(series) != fingerprint(*inputs)]
     if old:
         raise RuntimeError(f"{len(old)} series need extracting again. Run python -m tells.extract")
 
@@ -130,7 +131,7 @@ def build(con, tables_dir, data_dir):
 
 
 def main():
-    require_current(CACHE_DIR / "tables")
+    require_current(require_complete(CACHE_DIR / "tables"))
     fresh = DB_PATH.with_suffix(".new")
     fresh.unlink(missing_ok=True)
     with duckdb.connect(str(fresh)) as con:

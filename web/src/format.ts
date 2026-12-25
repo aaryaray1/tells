@@ -9,6 +9,8 @@ export const plural = (count: number, word: string, many = `${word}s`) => `${cou
 export const leagueNote = (leagues?: string[]) =>
   leagues?.length ? `All of them are ${leagues.join(" and ")} matches.` : "League coverage unavailable.";
 
+export const narrowed = (f: Record<string, string | undefined>) => Boolean(f.player || f.agent || f.patch || f.composition);
+
 export const sideName = (side: string) => (side === "attacker" ? "attack" : "defense");
 
 export function castTime(seconds: number) {

@@ -2,6 +2,7 @@ import argparse
 import bisect
 import csv
 import hashlib
+import json
 import os
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -25,6 +26,24 @@ def fingerprint(*inputs):
             info = path.stat()
             digest.update(f"{path.name}:{info.st_size}:{info.st_mtime_ns}".encode())
     return digest.hexdigest()
+
+
+def written(out_dir, series_id):
+    """Hashes every table file that exists for one series."""
+    return {path.parent.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(out_dir.glob(f"*/{series_id}.parquet"))}
+
+
+def finish(out_dir, series_id, inputs):
+    (out_dir / f"{series_id}.done").write_text(json.dumps({"inputs": inputs, "files": written(out_dir, series_id)}))
+
+
+def finished(out_dir, series_id):
+    """Returns the inputs a series was made from, or nothing when its files are not the ones it wrote."""
+    try:
+        marker = json.loads((out_dir / f"{series_id}.done").read_text())
+        return marker["inputs"] if marker["files"] == written(out_dir, series_id) else None
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        return None
 
 
 def supplement_index(path):
@@ -162,7 +181,7 @@ def extract_series(feed_path, supplement_path):
 def run_one(series_id, feed_path, supplement_path, out_dir):
     done = out_dir / f"{series_id}.done"
     current = fingerprint(feed_path, supplement_path)
-    if done.exists() and done.read_text() == current:
+    if finished(out_dir, series_id) == current:
         return series_id
     done.unlink(missing_ok=True)
     for name, rows in extract_series(feed_path, supplement_path).items():
@@ -172,7 +191,7 @@ def run_one(series_id, feed_path, supplement_path, out_dir):
             frame = pd.DataFrame(rows)
             frame.insert(0, "series", series_id)
             frame.to_parquet(target, index=False)
-    done.write_text(current)
+    finish(out_dir, series_id, current)
     return series_id
 
 

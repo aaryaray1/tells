@@ -5,6 +5,7 @@ import duckdb
 import pandas as pd
 import pytest
 
+from tells.extract import finish
 from tells.store import build, generation
 
 
@@ -47,7 +48,6 @@ def inputs(tmp_path_factory):
                 rows["revives"].append({**round_key, "valid": valid, "player": "player-5", "t": 40.0})
 
         tables.mkdir()
-        (tables / "part.done").write_text("made up")
         with duckdb.connect() as con:
             for name, records in rows.items():
                 folder = tables / name
@@ -55,11 +55,12 @@ def inputs(tmp_path_factory):
                 con.register("synthetic_rows", pd.DataFrame(records))
                 con.execute("copy synthetic_rows to ? (format parquet)", [str(folder / "part.parquet")])
                 con.unregister("synthetic_rows")
+        finish(tables, "part", "made up")
 
         csv_files = {
             data / "meta" / "games.csv": [
                 {"title": "val", "series_id": "series-1", "game_id": "game-1", "session": str(session),
-                 "started_at": f"2026-01-0{session}T00:00:00Z"}
+                 "started_at": f"2026-01-0{session}T00:00:00Z", "session_valid": "True"}
                 for session in (1, 2, 3)
             ],
             data / "meta" / "teams.csv": [
@@ -141,6 +142,26 @@ def test_an_unfinished_series_is_refused(inputs):
     (tables / "part.done").unlink()
     with duckdb.connect() as con, pytest.raises(RuntimeError, match="not finished"):
         build(con, tables, data)
+
+
+def test_a_missing_table_file_is_refused(inputs):
+    tables, data = inputs()
+    (tables / "positions" / "other.parquet").write_bytes((tables / "positions" / "part.parquet").read_bytes())
+    finish(tables, "other", "made up")
+    (tables / "positions" / "part.parquet").unlink()
+    with duckdb.connect() as con, pytest.raises(RuntimeError, match="not finished for 1 series"):
+        build(con, tables, data)
+
+
+def test_a_session_the_metadata_calls_invalid_is_left_out(inputs):
+    tables, data = inputs()
+    games = data / "meta" / "games.csv"
+    lines = games.read_text(encoding="utf-8").splitlines()
+    lines[2] = lines[2].replace("True", "False")
+    games.write_text("\n".join(lines), encoding="utf-8")
+    with duckdb.connect() as con:
+        build(con, tables, data)
+        assert con.execute("select distinct session from round_info").fetchall() == [(1,)]
 
 
 def test_changed_match_dates_make_a_new_generation(inputs):

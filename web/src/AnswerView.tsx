@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
 import { apiUrl, useApi } from "./api";
-import type { Accuracy, Answer, Answers, AnswerTest, Gap, MapShape, Movement, Readiness, Tally, Won } from "./api";
+import type { Accuracy, Answer, Answers, AnswerTest, MapGap, MapShape, Movement, Plants, Readiness, Tally, Won } from "./api";
 import { Board } from "./Board";
-import { capital, castTime, percent, plural } from "./format";
+import { capital, castTime, narrowed, percent, plural } from "./format";
 
 const SHORT_LIST = 6;
 const THIN = 10;
 const GROUPS: [keyof Readiness, string][] = [["few", "0 or 1"], ["ready", "2 or 3"], ["many", "4 or 5"]];
 
 const sizes = (t: Tally) => `${plural(t.rounds, "round")}, ${plural(t.maps, "map")}, ${plural(t.series, "series", "series")}`;
+const planted = (t: Plants, site: string) =>
+  `planted ${site} in ${t.right} of ${t.known} plants with a known site (${sizes(t)})${t.planted > t.known ? `, plus ${plural(t.planted - t.known, "plant")} with no recorded site` : ""}`;
 const rate = (t: Won) => (t.rounds >= THIN ? t.held / t.rounds : null);
 const keyOf = (a: Answer) => [a.league, a.ability, ...a.cell].join("|");
 
@@ -38,9 +40,7 @@ function WinRows({ rows }: { rows: [string, Won][] }) {
 function AnswerRow({ data: a, rank, total, open, onSelect, us, react }: {
   data: Answer; rank: number; total: number; open: boolean; onSelect: () => void; us: string; react: number;
 }) {
-  const known = a.theirs.known + a.others.known;
-  const right = a.theirs.right + a.others.right;
-  const unknown = a.theirs.planted - a.theirs.known;
+  const shown = a.breaks ? a.theirs : a.basis;
   const faced = GROUPS.reduce((sum, [name]) => sum + a.ours[name].rounds, 0);
   return (
     <li className={open ? "habit is-open" : "habit"}>
@@ -52,17 +52,18 @@ function AnswerRow({ data: a, rank, total, open, onSelect, us, react }: {
             {a.ability} cast from here is their first smoke in {a.theirs.rounds} of {total} attack rounds, usually {castTime(a.time)}
           </small>
         </span>
-        <span className="habit-expect"><b>{a.breaks ? "?" : a.call}</b><small>{a.breaks ? `${a.theirs.right} of ${a.theirs.known}` : `${right} of ${known}`} plants</small></span>
+        <span className="habit-expect"><b>{a.breaks ? "?" : a.call}</b><small>{shown.right} of {shown.known} plants, {a.breaks ? "this team" : "all teams"}</small></span>
       </button>
       {open && (
         <div className="habit-more">
           <p>
-            With these filters, they planted {a.call} in {a.theirs.right} of {a.theirs.known} plants after it ({sizes(a.theirs)}).
-            {unknown > 0 && ` ${plural(unknown, "more plant")} had no recorded site.`} Other teams did in {a.others.right} of{" "}
-            {a.others.known} ({sizes(a.others)}).
+            After this smoke, all {a.league} teams together {planted(a.basis, a.call)}. That is what this read rests on.
+          </p>
+          <p>
+            With these filters, this opponent {planted(a.theirs, a.call)}. Other teams {planted(a.others, a.call)}.
             {a.warning !== null && ` The plant came about ${Math.round(a.warning)}s after their smoke.`}
           </p>
-          {a.breaks && <p>This team usually goes somewhere else after it, so hold your setup until you see more.</p>}
+          {a.breaks && <p>With these filters, this opponent usually planted somewhere else after it.</p>}
           <h3>Defenders near {a.call}, {react}s after this smoke</h3>
           <p>
             {a.backed
@@ -72,12 +73,12 @@ function AnswerRow({ data: a, rank, total, open, onSelect, us, react }: {
           <WinRows rows={ready(a.spot)} />
           <p>
             {faced === 0
-              ? `${us} has not faced this smoke with everyone alive.`
-              : `${us} faced it with everyone alive in ${plural(faced, "round")}: ${GROUPS.filter(([name]) => a.ours[name].rounds > 0)
+              ? `No ${us} rounds against this smoke can be counted. That needs everyone alive and no plant ${react}s after it.`
+              : `${us} faced it in ${plural(faced, "round")} we can count, with everyone alive and no plant ${react}s after it: ${GROUPS.filter(([name]) => a.ours[name].rounds > 0)
                 .map(([name, label]) => `won ${a.ours[name].held} of ${a.ours[name].rounds} with ${label} nearby (${plural(a.ours[name].maps, "map")}, ${plural(a.ours[name].series, "series", "series")})`).join(", ")}.`}
           </p>
           <table className="evidence">
-            <caption>All {plural(a.evidence.length, "round")} behind this read</caption>
+            <caption>This opponent's {plural(a.evidence.length, "round")} with these filters</caption>
             <thead><tr><th>Date</th><th>Against</th><th>Round</th><th>Smoke</th><th>Plant</th><th>Round won by</th></tr></thead>
             <tbody>
               {a.evidence.map((r) => (
@@ -98,9 +99,9 @@ function AnswerRow({ data: a, rank, total, open, onSelect, us, react }: {
   );
 }
 
-function compared(gap: Gap | null, what: string) {
-  if (!gap) return `There were too few rounds to compare ${what}.`;
-  const range = `${(gap.gain * 100).toFixed(0)} points, likely ${(gap.low * 100).toFixed(0)} to ${(gap.high * 100).toFixed(0)}, comparing within each map`;
+function compared(gap: MapGap | null, what: string) {
+  if (!gap) return `There were too few matches to compare ${what}.`;
+  const range = `${(gap.gain * 100).toFixed(0)} points, likely ${(gap.low * 100).toFixed(0)} to ${(gap.high * 100).toFixed(0)}, comparing within each map: ${sizes(gap.chosen)} against ${sizes(gap.rest)}`;
   if (gap.low > 0) return `Rounds with ${what} were won more often (${range}).`;
   if (gap.high < 0) return `Rounds with ${what} were won less often (${range}).`;
   return `Rounds with ${what} showed no clear difference (${range}).`;
@@ -129,19 +130,21 @@ function Tested({ league, test: t }: { league: string; test: AnswerTest }) {
       <Score label="All plants" data={t.all} />
       <Score label="Plants 20s or more after the smoke" data={t.early} />
       <h3>Defenders near that site</h3>
-      <p>{compared(t.readyGap, "2 or 3 defenders nearby")} {compared(t.movedGap, "help arriving in time")}</p>
+      <p>{compared(t.readyGap, "2 or 3 defenders nearby")} {compared(t.movedGap, "0 or 1 nearby at the smoke and 2 or 3 soon after")}</p>
+      <p className="note">The bars count every map. The comparisons leave out maps where only one of the two happened.</p>
       <WinRows rows={ready(t.readiness)} />
       <WinRows rows={moves(t.moved)} />
     </div>
   );
 }
 
-function Checked({ test, leagues }: { test: Answers["test"]; leagues: string[] }) {
+function Checked({ test, leagues, narrow }: { test: Answers["test"]; leagues: string[]; narrow: boolean }) {
   if (!test) return <p className="note">The check on later matches hasn't been run for this data yet, so treat these reads as untested.</p>;
   const missing = leagues.filter((l) => !test.leagues[l]);
   return (
     <div className="test">
       <h2>Does this hold up?</h2>
+      {narrow && <p><strong>Not tested with a player, agent, patch or lineup selected.</strong> These scores are for whole teams.</p>}
       {missing.length > 0 && <p><strong>Not tested on {missing.join(" or ")} matches.</strong></p>}
       {Object.entries(test.leagues).map(([league, t]) => <Tested key={league} league={league} test={t} />)}
       <p className="note">
@@ -186,7 +189,7 @@ export function AnswerView({ filters, shape, us, usName }: {
                 : `No first smoke gives a clear read in these ${plural(data.sample.rounds, "attack round")}. Not enough evidence for an answer, so use Site reads instead.`}
             </p>
             <p className="note">
-              You need to spot who cast it and where. The smoke alone can mean different sites. A spot counts when one site got at least {percent(data.minShare)} of {data.minPlants} or more plants after it in this league.
+              You need to spot who cast it and where. The smoke alone can mean different sites. A spot counts when one site got at least {percent(data.minShare)} of {data.minPlants} or more plants after it in this league. Smokes cast after the caster died are left out.
             </p>
             <ol className="habits">
               {shown.map((a, i) => (
@@ -212,7 +215,7 @@ export function AnswerView({ filters, shape, us, usName }: {
               <h3>{usName} on {capital(shape.map)}, against every team</h3>
               <WinRows rows={ready(data.ours)} />
             </div>
-            <Checked test={data.test} leagues={data.leagues} />
+            <Checked test={data.test} leagues={data.leagues} narrow={narrowed(filters)} />
           </>
         )}
       </section>

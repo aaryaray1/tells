@@ -2,7 +2,7 @@ import { useState } from "react";
 import { apiUrl, useApi } from "./api";
 import type { Lean, MapShape, Method, SiteReads } from "./api";
 import { Board } from "./Board";
-import { capital, leagueNote, percent, plural } from "./format";
+import { narrowed, capital, leagueNote, percent, plural } from "./format";
 
 const THIN = 10;
 const METHODS: [Method, string][] = [
@@ -53,13 +53,14 @@ function verdict({ overall, tableOverGeneral: gap }: Test) {
   return `Adding a team's own record made no clear difference (${counts}).`;
 }
 
-function TestResult({ test, map }: { test: Test; map: string }) {
+function TestResult({ test, map, narrow }: { test: Test; map: string; narrow: boolean }) {
   const here = test.maps[map];
   const shown = here ?? test.overall;
   const tested = plural(Object.keys(test.maps).length, "map");
   return (
     <div className="test">
       <h2>Does this hold up?</h2>
+      {narrow && <p><strong>Not tested with a player, agent, patch or lineup selected.</strong> These scores are for whole teams.</p>}
       {!here && <p><strong>Not tested on {capital(map)}.</strong> It has too few planted rounds on one side of the test date.</p>}
       <p>
         {here ? `On ${capital(map)}, checked` : `On the ${tested} we could test, checked`} on {plural(shown.rounds, "later planted round")} from{" "}
@@ -112,7 +113,7 @@ export function SiteView({ filters, shape }: { filters: Record<string, string | 
             </p>
             <ol className="reads">{data.leans.map((lean) => <LeanRow key={lean.lean} lean={lean} />)}</ol>
             {data.test
-              ? <TestResult test={data.test} map={shape.map} />
+              ? <TestResult test={data.test} map={shape.map} narrow={narrowed(filters)} />
               : <p className="note">The check on later matches hasn't been run for this data yet, so treat these forecasts as untested.</p>}
           </>
         )}

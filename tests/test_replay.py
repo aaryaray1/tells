@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from tells import extract
 from tells.extract import extra_casts, fingerprint, problem, round_rows, usable
 from tells.replay import Replay, primary_weapon, replays
 
@@ -272,3 +273,17 @@ def test_each_feed_session_gets_its_own_replay():
     feed = [envelope("grid-started-feed"), envelope("series-started-game"),
             envelope("grid-started-feed"), envelope("series-started-game", "g2")]
     assert [r.game for r in replays(feed)] == ["g1", "g2"]
+
+
+def test_a_series_is_extracted_again_when_one_of_its_files_is_gone(tmp_path, monkeypatch):
+    runs = []
+    monkeypatch.setattr(extract, "extract_series", lambda *_: runs.append(1) or {"kills": [{"t": 1}], "revives": []})
+    (tmp_path / "kills").mkdir()
+    job = ("s", tmp_path / "feed", None, tmp_path)
+    extract.run_one(*job)
+    extract.run_one(*job)
+    assert len(runs) == 1
+    (tmp_path / "kills" / "s.parquet").unlink()
+    extract.run_one(*job)
+    assert len(runs) == 2
+    assert extract.finished(tmp_path, "s") == fingerprint(tmp_path / "feed", None)
