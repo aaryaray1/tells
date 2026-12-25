@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { AnswerView } from "./AnswerView";
 import { apiUrl, useApi } from "./api";
 import type { Choice, Choices, MapShape, Options, Sample } from "./api";
 import { capital, dates, plural, sideName } from "./format";
@@ -34,8 +35,10 @@ export function App() {
   const slot = state.view === "mirror" ? "us" : "team";
   const teamId = state[slot];
   const team = options?.teams.find((t) => t.id === teamId);
+  const attackOnly = state.view === "sites" || state.view === "answers";
+  const usName = options?.teams.find((t) => t.id === state.us)?.name ?? "Your team";
   const filters = {
-    team: teamId, map: state.map, side: state.view === "sites" ? "attacker" : state.side || undefined,
+    team: teamId, map: state.map, side: attackOnly ? "attacker" : state.side || undefined,
     player: state.player, agent: state.agent, patch: state.patch, composition: state.composition,
   };
   const { data: shape } = useApi<MapShape>(state.map ? apiUrl(`maps/${state.map}`) : null);
@@ -70,6 +73,7 @@ export function App() {
           <button type="button" aria-pressed={state.view === "utility"} onClick={() => show("utility")}>Utility</button>
           <button type="button" aria-pressed={state.view === "operator"} onClick={() => show("operator")}>Weapons</button>
           <button type="button" aria-pressed={state.view === "sites"} onClick={() => show("sites")}>Site reads</button>
+          <button type="button" aria-pressed={state.view === "answers"} onClick={() => show("answers")}>Answer it</button>
           <button type="button" aria-pressed={state.view === "mirror"} onClick={() => show("mirror")}>Mirror</button>
         </nav>
       </header>
@@ -82,9 +86,13 @@ export function App() {
           options={options.teams.map((t) => ({ id: t.id, name: `${t.name} (${t.latest.slice(0, 7)})`, rounds: t.rounds }))} />
         <Select label="Map" value={state.map} onChange={(map) => set({ ...clear, map })}
           options={playable.map((m) => ({ id: m.map, name: capital(m.map), rounds: m.rounds }))} />
-        {state.view !== "sites" && (
+        {!attackOnly && (
           <Select label="Side" value={state.side} any="Both" onChange={(side) => set({ ...clear, side: side ?? "" })}
             options={[{ id: "defender", name: "Defense", rounds: 0 }, { id: "attacker", name: "Attack", rounds: 0 }]} />
+        )}
+        {state.view === "answers" && (
+          <Select label="Your team" value={state.us} onChange={(us) => set({ us })}
+            options={options.teams.map((t) => ({ id: t.id, name: `${t.name} (${t.latest.slice(0, 7)})`, rounds: t.rounds }))} />
         )}
         {NARROW.map((name) => (
           <Select key={name} label={NARROW_NAMES[name]} value={state[name]} any="Any" onChange={(value) => set({ [name]: value })}
@@ -96,6 +104,8 @@ export function App() {
           onWeapon={(weapon) => set({ weapon })} />
       ) : state.view === "sites" ? (
         <SiteView filters={filters} shape={shape} />
+      ) : state.view === "answers" ? (
+        <AnswerView filters={filters} shape={shape} us={state.us ?? START.us} usName={usName} />
       ) : state.view === "mirror" ? (
         <MirrorView filters={filters} shape={shape} team={team?.name ?? "This team"} />
       ) : (

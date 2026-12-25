@@ -28,8 +28,8 @@ button { cursor: pointer; }
 
 .top { display: flex; align-items: baseline; gap: 32px; }
 .brand { font-size: 1.25rem; font-weight: 800; font-stretch: 125%; }
-.top nav { display: flex; gap: 20px; }
-.top nav button { background: none; border: 0; padding: 6px 0; color: var(--soft); border-bottom: 3px solid transparent; }
+.top nav { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.top nav button { background: none; border: 0; padding: 6px 0; color: var(--soft); white-space: nowrap; border-bottom: 3px solid transparent; }
 .top nav button[aria-pressed="true"] { color: var(--ink); font-weight: 650; border-color: var(--ink); }
 
 .title { margin: 26px 0 18px; }
@@ -138,3 +138,4 @@ button { cursor: pointer; }
   .page { padding: 16px 16px 40px; }
   .split { grid-template-columns: minmax(0, 1fr); gap: 24px; }
 }
+.test h3 { font-size: 1rem; font-weight: 700; margin: 14px 0 6px; }

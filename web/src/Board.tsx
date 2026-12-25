@@ -2,12 +2,15 @@ import { useMemo } from "react";
 import type { Cell, Finding, MapShape } from "./api";
 import { findingKey } from "./format";
 
+type Pin = { key: string; x: number; y: number; aim: [number, number] | null; label: string };
+
 type Props = {
   shape: MapShape;
   heat: Cell[];
   heatSize: number;
   heatLabel: string;
   findings?: Finding[];
+  pins?: Pin[];
   selected?: string | null;
   onSelect?: (key: string) => void;
   sites?: Record<string, [number, number]>;
@@ -22,12 +25,15 @@ function boundsOf(path: string) {
   return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
 }
 
-export function Board({ shape, heat, heatSize, heatLabel, findings = [], selected, onSelect, sites = {} }: Props) {
+export function Board({ shape, heat, heatSize, heatLabel, findings = [], pins, selected, onSelect, sites = {} }: Props) {
   const box = useMemo(() => boundsOf(shape.path), [shape.path]);
   const unit = Math.max(box.width, box.height) / 100;
   const pad = unit * 3;
   const most = Math.max(1, ...heat.map((c) => c.rounds));
-  const ordered = findings.map((finding, i) => ({ finding, rank: i + 1, key: findingKey(finding) }));
+  const marks: Pin[] = pins ?? findings.map((f, i) => ({
+    key: findingKey(f), x: f.x, y: f.y, aim: f.aim, label: `Habit ${i + 1}: ${f.name}, ${f.abilityName}, ${f.hits} of ${f.rounds} rounds`,
+  }));
+  const ordered = marks.map((pin, i) => ({ pin, rank: i + 1, key: pin.key }));
   const front = ordered.sort((a, b) => Number(a.key === selected) - Number(b.key === selected) || b.rank - a.rank);
 
   return (
@@ -59,7 +65,7 @@ export function Board({ shape, heat, heatSize, heatLabel, findings = [], selecte
         {Object.entries(sites).map(([name, [x, y]]) => (
           <text key={name} x={x} y={y} className="site-name" strokeWidth={unit} fontSize={unit * 7}>{name}</text>
         ))}
-        {front.map(({ finding: f, rank, key }) => (
+        {front.map(({ pin: f, rank, key }) => (
           <g
             key={key}
             className={key === selected ? "pin is-selected" : "pin"}
@@ -67,7 +73,7 @@ export function Board({ shape, heat, heatSize, heatLabel, findings = [], selecte
             role="button"
             tabIndex={0}
             aria-pressed={key === selected}
-            aria-label={`Habit ${rank}: ${f.name}, ${f.abilityName}, ${f.hits} of ${f.rounds} rounds`}
+            aria-label={f.label}
             onClick={() => onSelect?.(key)}
             onKeyDown={(e) => {
               if (e.key !== "Enter" && e.key !== " ") return;

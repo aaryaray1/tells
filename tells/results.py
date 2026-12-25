@@ -8,6 +8,7 @@ from tells.config import CACHE_DIR, ROOT
 FILES = {
     "habits": ("habit_test.json", ("backtest.py", "habits.py", "scout.py", "store.py")),
     "sites": ("site_test.json", ("backtest.py", "habits.py", "sites.py", "store.py")),
+    "answers": ("answer_test.json", ("answers.py", "backtest.py", "sites.py", "store.py")),
     "mirror": ("mirror_test.json", ("backtest.py", "mirror.py", "sites.py", "store.py")),
 }
 

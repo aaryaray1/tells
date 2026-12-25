@@ -146,6 +146,54 @@ export type Mirror = {
   test: { cutoff: string; metrics: Record<MirrorMetric["metric"], MirrorTest | null> } | null;
 };
 
+export type Tally = { rounds: number; maps: number; series: number };
+export type Plants = Tally & { planted: number; right: number };
+export type Readiness = Record<"few" | "ready" | "many", Tally & { held: number }>;
+
+export type Answer = {
+  ability: string;
+  agent: string;
+  league: League;
+  cell: [number, number];
+  x: number;
+  y: number;
+  time: number;
+  call: string;
+  breaks: boolean;
+  theirs: Plants;
+  others: Plants;
+  warning: number | null;
+  ours: Readiness;
+  evidence: {
+    series: string; session: number; game: string; round: number; date: string; opponent: string | null; name: string;
+    time: number; site: string | null; plant: number | null; held: boolean;
+  }[];
+};
+
+export type AnswerTest = Plants & {
+  usual: number;
+  plantedSeries: number;
+  warning: number;
+  early: { planted: number; right: number; usual: number };
+  readiness: Readiness;
+  readyGap: { gain: number; low: number; high: number } | null;
+};
+
+export type Answers = {
+  sample: Sample;
+  answers: Answer[];
+  leagues: League[];
+  centres: Record<string, [number, number]>;
+  league: Readiness;
+  ours: Readiness;
+  heat: Cell[];
+  heatSize: number;
+  reactSeconds: number;
+  minPlants: number;
+  minShare: number;
+  test: { cutoff: string; leagues: Record<string, AnswerTest> } | null;
+};
+
 export type EvidenceRow = {
   series: string;
   session: number;

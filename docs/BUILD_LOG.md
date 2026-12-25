@@ -80,6 +80,8 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 - One of Claude's fixes for that review made the site test crash, and Claude first compared its old results with themselves. A missing league on a screenshot gave it away, and a test now runs the whole thing.
 - Codex's next review found 15 more. The main ones: the habit test scored a different set of forecasts from the ones on screen, a revived player's ability could count as lost, and Mirror treated two teams in one match as unrelated.
 - Saved test results now carry the data and code they came from. A screen says it is untested when they don't match.
+- Answer it: names the site from an opponent's first smoke and suggests how many defenders to send. Traps were tried first and dropped, because they didn't name the site better than guessing. Results stay in `.cache/answer_test.json`, made by `python -m tells.answers`.
+- Its test totals changed between two runs of the same code. Claude noticed on a screenshot. The cause was two smokes at the same moment in one round, picked in random order.
 
 **Handoffs**
 - Junie, task 04, first run stopped after opening its files, cause unknown. The second run delivered 21 tests, 4 written to fail.

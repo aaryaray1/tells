@@ -42,14 +42,14 @@ function Evidence({ finding: f, filters }: { finding: Finding; filters: Filters 
         {data.length < f.hits ? `Latest ${data.length} of ${f.hits} rounds` : `All ${plural(f.hits, "round")}`} behind this habit
       </caption>
       <thead>
-        <tr><th>Date</th><th>Against</th><th>Map, round</th><th>Cast</th><th>Result</th></tr>
+        <tr><th>Date</th><th>Against</th><th>Round</th><th>Cast</th><th>Result</th></tr>
       </thead>
       <tbody>
         {data.map((r) => (
           <tr key={`${r.series}-${r.session}-${r.game}-${r.round}`}>
             <td>{r.date}</td>
             <td>{r.opponent ?? "Unknown"}</td>
-            <td>{r.game}, {r.round}{r.session > 1 && ` (feed ${r.session})`}</td>
+            <td>{r.round}{r.session > 1 && ` (feed ${r.session})`}</td>
             <td>{r.time}s</td>
             <td>{r.won ? "Won" : "Lost"}</td>
           </tr>

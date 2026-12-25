@@ -5,7 +5,7 @@ import duckdb
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 
-from tells import mirror, scout, sites
+from tells import answers, mirror, scout, sites
 from tells.abilities import KINDS
 from tells.config import ROOT
 from tells.maps import describe_map
@@ -56,6 +56,12 @@ def mirror_tables():
             return mirror.load(con)
         except duckdb.CatalogException as problem:
             raise HTTPException(503, "The match database is out of date. Run python -m tells.extract and python -m tells.store, then restart") from problem
+
+
+@lru_cache(maxsize=1)
+def first_smokes():
+    with database().cursor() as con:
+        return answers.load(con)
 
 
 def known_map(name):
@@ -118,6 +124,13 @@ def get_sites(con: Con, chosen: Chosen):
 @app.get("/api/mirror")
 def get_mirror(con: Con, chosen: Chosen):
     return mirror.report(con, mirror_tables(), chosen) | {"test": current(con, "mirror")}
+
+
+@app.get("/api/answers")
+def get_answers(con: Con, chosen: Chosen, us: str):
+    if chosen.map not in sites.SITES:
+        raise HTTPException(404, "This map's sites aren't labelled yet")
+    return answers.report(con, first_smokes(), chosen, us) | {"test": current(con, "answers")}
 
 
 @app.get("/api/evidence")
