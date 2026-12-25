@@ -65,7 +65,7 @@ export function App() {
         <nav aria-label="Views">
           <button type="button" aria-pressed={state.view === "utility"} onClick={() => set({ view: "utility" })}>Utility</button>
           <button type="button" aria-pressed={state.view === "operator"} onClick={() => set({ view: "operator" })}>Weapons</button>
-          <button type="button" aria-pressed={state.view === "sites"} onClick={() => set({ ...clear, view: "sites", side: "attacker" })}>Site reads</button>
+          <button type="button" aria-pressed={state.view === "sites"} onClick={() => set({ view: "sites" })}>Site reads</button>
         </nav>
       </header>
       <div className="title">

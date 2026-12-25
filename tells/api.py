@@ -47,7 +47,6 @@ def early_reads(name):
         return sites.early_reads(con, name)
 
 
-@lru_cache(maxsize=1)
 def site_test():
     return json.loads(sites.RESULT_PATH.read_text(encoding="utf-8")) if sites.RESULT_PATH.exists() else None
 

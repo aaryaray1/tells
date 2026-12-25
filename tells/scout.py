@@ -207,11 +207,11 @@ def carry(con, filters, weapon):
 def evidence(con, filters, ability, cell):
     where, params = filters.where()
     return rows(con, f"""
-        select series, game, round, any_value(began)::date::varchar as date, any_value(event) as event,
+        select series, session, game, round, any_value(began)::date::varchar as date, any_value(event) as event,
                (select any_value(t.name) from teams t where t.team = any_value(opponent)) as opponent,
                any_value(won) as won, round(min(c.t), 1) as time
         from player_rounds join casts c using ({ROUND_KEY}, player)
         where {where} and c.ability = $ability
           and floor(c.x / $cell)::int = $cx and floor(c.y / $cell)::int = $cy
-        group by {ROUND_KEY} order by date desc, series, game, round""",
+        group by {ROUND_KEY} order by date desc, series, session, game, round""",
                 params | {"ability": ability, "cell": CELL, "cx": cell[0], "cy": cell[1]})

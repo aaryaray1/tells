@@ -111,14 +111,18 @@ button { cursor: pointer; }
 .site-name { fill: var(--ink); stroke: var(--board); paint-order: stroke; font-weight: 800; font-stretch: 125%; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
 .reads li { padding: 14px 0; border-top: 1px solid var(--line); }
 .reads h3 { font-size: 1.0625rem; font-weight: 700; margin-bottom: 8px; }
-.read-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) 48px 84px; gap: 12px; align-items: center; font-size: 0.875rem; margin-top: 6px; }
+.read-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) 124px 64px; gap: 12px; align-items: center; font-size: 0.875rem; margin-top: 6px; }
 .read-row b { font-size: 1rem; }
 .read-track { position: relative; height: 12px; background: #cfdae1; border-radius: 2px; }
 .read-track i { position: absolute; inset: 0 auto 0 0; background: var(--tell); border-radius: 0 4px 4px 0; }
-.read-count { text-align: right; color: var(--soft); }
+.read-count, .read-names { text-align: right; color: var(--soft); }
+.read-count b { color: var(--ink); font-size: 0.875rem; }
+.read-names { font-size: 0.8125rem; }
 .test { margin-top: 12px; padding-top: 16px; border-top: 1px solid var(--ink); }
-.test dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; max-width: 46ch; margin: 10px 0; }
-.test dd { margin: 0; text-align: right; font-weight: 650; }
+.test dl { display: grid; gap: 4px; max-width: 56ch; margin: 10px 0; }
+.test dl div { display: flex; justify-content: space-between; gap: 16px; }
+.test dd { margin: 0; text-align: right; font-weight: 650; white-space: nowrap; }
+.test dd small { font-weight: 400; color: var(--soft); }
 
 @media (max-width: 900px) {
   .page { padding: 16px 16px 40px; }

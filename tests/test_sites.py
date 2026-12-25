@@ -29,7 +29,8 @@ def test_tied_lean_goes_to_the_closer_group():
 
 
 def rounds_of(*groups):
-    return pd.DataFrame([{"team": t, "lean": lean, "site": s} for t, lean, s, n in groups for _ in range(n)])
+    return pd.DataFrame([{"team": t, "lean": lean, "site": s, "series": t, "session": 1, "game": str(i % 2)}
+                         for t, lean, s, n in groups for i in range(n)])
 
 
 def test_share_table_separates_the_team_from_everyone_else():
@@ -38,11 +39,27 @@ def test_share_table_separates_the_team_from_everyone_else():
     assert (table["rounds"], table["othersRounds"]) == (4, 4)
     assert [(s["hits"], s["others"]) for s in table["sites"]] == [(3, 0), (1, 1)]
     assert table["sites"][0]["expected"] == pytest.approx(3 / 16)
+    assert (table["maps"], table["othersMaps"], table["sites"][1]["othersHits"]) == (2, 2, 4)
 
 
-def test_share_table_without_peers_is_even():
+def test_share_table_without_peers_gives_no_forecast():
     table = sites.share_table(rounds_of(("x", "A", "A", 1)), ["A", "B"], "x", "A")
-    assert [s["others"] for s in table["sites"]] == [0.5, 0.5]
+    assert [(s["others"], s["expected"]) for s in table["sites"]] == [(None, None)] * 2
+
+
+def test_split_drops_series_that_span_the_cutoff():
+    days = pd.to_datetime(["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04"])
+    rounds = pd.DataFrame({"series": ["old", "span", "new"], "series_began": days[[0, 1, 2]], "series_ended": days[[0, 3, 3]]})
+    train, test = sites.split(rounds, days[2])
+    assert (list(train.series), list(test.series)) == (["old"], ["new"])
+
+
+def test_save_replaces_the_report_and_leaves_no_partial_file(tmp_path):
+    path = tmp_path / "report.json"
+    sites.save({"a": 1}, path)
+    sites.save({"a": 2}, path)
+    assert path.read_text(encoding="utf-8").replace("\n", "").replace(" ", "") == '{"a":2}'
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_squared_error_is_zero_only_when_certain_and_right():
@@ -74,6 +91,7 @@ def database():
                    t double, x double, y double)""")
     con.execute("""create table casts(series varchar, session bigint, game varchar, round bigint, player varchar,
                    t double, x double, y double)""")
+    con.execute("create table kills(series varchar, session bigint, game varchar, round bigint, t double, victim varchar)")
     ax, ay = sites.SITES["ascent"]["A"]
     bx, by = sites.SITES["ascent"]["B"]
     for number, (team, plant_t, px, py) in enumerate(
@@ -97,6 +115,43 @@ def test_early_reads_ignore_defenders_late_moves_and_early_plants():
     assert not (spots.player == "d1").any()
 
 
+@pytest.mark.parametrize(("died", "kept"), [(9.5, [4]), (8, [1, 4]), (10.5, [1, 4])])
+def test_dead_attackers_are_left_out_unless_seen_again(died, kept):
+    con = database()
+    con.execute("insert into kills values ('s', 1, '1', 1, ?, 'x1')", (died,))
+    rounds, spots = sites.early_reads(con, "ascent")
+    assert sorted(rounds["round"]) == kept
+    assert (1 in set(spots["round"])) == (1 in kept)
+
+
+def test_casts_use_the_last_position_known_when_thrown():
+    con = database()
+    bx, by = sites.SITES["ascent"]["B"]
+    con.execute("insert into casts values ('s',1,'1',1,'x1',9.8,?,?), ('s',1,'1',4,'y1',2,?,?)", (bx, by, bx, by))
+    rounds, _ = sites.early_reads(con, "ascent")
+    rounds = rounds.set_index("round")
+    assert (rounds.casts_A[1], rounds.casts_B[1]) == (1, 0)
+    assert (rounds.casts_A[4], rounds.casts_B[4]) == (0, 0)
+
+
+def test_series_dates_cover_maps_and_rounds_without_a_plant():
+    con = database()
+    con.execute("insert into round_info values ('s',1,'2',1,'bind','x','2026-03-01',null,null,null)")
+    rounds, _ = sites.early_reads(con, "ascent")
+    assert set(rounds.series_ended.dt.strftime("%m")) == {"03"}
+
+
+def test_plants_without_a_known_spot_still_count_as_planted():
+    con = database()
+    con.execute("update round_info set plant_x = null, plant_y = null where round = 1")
+    reads = sites.site_reads(con, Filters("x", "ascent"), sites.early_reads(con, "ascent"))
+    assert (reads["planted"], reads["readable"]) == (1, 0)
+
+
+def test_run_without_enough_rounds_reports_nothing():
+    assert sites.run(database()) is None
+
+
 def test_site_reads_report_every_attack_round_and_respect_filters():
     con = database()
     early = sites.early_reads(con, "ascent")
@@ -111,7 +166,7 @@ def test_site_reads_report_every_attack_round_and_respect_filters():
 def test_forecast_never_reads_the_later_sites():
     rng = np.random.default_rng(0)
     frame = pd.DataFrame({"team": rng.choice(["x", "y"], 80), "lean": rng.choice(["A", "B"], 80)})
-    frame["site"] = frame.lean
+    frame = frame.assign(site=frame.lean, series="s", session=1, game="1")
     frame["mean_A"] = (frame.lean == "B").astype(float)
     train, test = frame[:60], frame[60:]
     first = sites.forecast(train, test, ["A", "B"])

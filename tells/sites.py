@@ -37,20 +37,34 @@ SITES = {
 }
 
 PLANTS = """
-select series, session, game, round, attack as team, began, plant_x, plant_y,
-       min(began) over (partition by series) as series_began
-from round_info
+with spans as (select series, min(began) as series_began, max(began) as series_ended from round_info group by series)
+select series, session, game, round, attack as team, series_began, series_ended, plant_x, plant_y
+from round_info join spans using (series)
 where map = $map and plant_x is not null and plant_t >= $at + $gap
 """
 SPOTS = """
-select series, session, game, round, player, arg_max(p.x, p.t) as x, arg_max(p.y, p.t) as y
-from positions p join player_rounds r using (series, session, game, round, player)
-where r.map = $map and r.side = 'attacker' and p.t between 0 and $at group by all
+with attackers as (select series, session, game, round, player from player_rounds
+                   where map = $map and side = 'attacker'),
+latest as (select series, session, game, round, player, max(p.t) as seen,
+                  arg_max(p.x, p.t) as x, arg_max(p.y, p.t) as y
+           from positions p join attackers using (series, session, game, round, player)
+           where p.t between 0 and $at group by all),
+deaths as (select series, session, game, round, victim as player, max(t) as died from kills where t <= $at group by all)
+select latest.* exclude (seen) from latest left join deaths using (series, session, game, round, player)
+where died is null or seen > died
 """
 CASTS = """
-select series, session, game, round, c.x, c.y
-from casts c join player_rounds r using (series, session, game, round, player)
-where r.map = $map and r.side = 'attacker' and c.t between 0 and $at and c.x is not null
+with thrown as (select series, session, game, round, player, c.t
+                from casts c join player_rounds r using (series, session, game, round, player)
+                where r.map = $map and r.side = 'attacker' and c.t between 0 and $at)
+select t.series, t.session, t.game, t.round, p.x, p.y
+from thrown t asof join positions p
+  on t.series = p.series and t.session = p.session and t.game = p.game and t.round = p.round
+ and t.player = p.player and t.t >= p.t
+"""
+LATE_PLANTS = """
+select count(*) from round_info
+where plant_t >= $at + $gap and ({key}) in (select ({key}) from player_rounds where {where})
 """
 
 
@@ -105,9 +119,15 @@ def share_table(rounds, sites, team, lean):
     out = []
     for site in sites:
         hits, others = int((ours.site == site).sum()), int((theirs.site == site).sum())
-        league = others / len(theirs) if len(theirs) else 1 / len(sites)
-        out.append({"site": site, "hits": hits, "others": league, "expected": expected_rate(hits, len(ours), league)})
-    return {"lean": lean, "rounds": len(ours), "othersRounds": len(theirs), "sites": out}
+        league = others / len(theirs) if len(theirs) else None
+        out.append({"site": site, "hits": hits, "othersHits": others, "others": league,
+                    "expected": None if league is None else expected_rate(hits, len(ours), league)})
+    return {"lean": lean, "rounds": len(ours), "maps": games_in(ours), "othersRounds": len(theirs),
+            "othersMaps": games_in(theirs), "sites": out}
+
+
+def games_in(rounds):
+    return len(rounds[["series", "session", "game"]].drop_duplicates())
 
 
 def heat_cells(spots, sites, size):
@@ -128,8 +148,10 @@ def site_reads(con, filters, early, size=250):
     ours = rounds.merge(wanted, on=ROUND)
     pool = pd.concat([ours, rounds[rounds.team != filters.team]])
     seen = spots.merge(ours[[*ROUND, "site"]], on=ROUND)
+    planted = con.execute(LATE_PLANTS.format(key=ROUND_KEY, where=where),
+                          params | {"at": READ_AT, "gap": PLANT_GAP}).fetchall()[0][0]
     return {
-        "sample": sample(con, attack), "at": READ_AT, "sites": sites, "planted": len(ours),
+        "sample": sample(con, attack), "at": READ_AT, "sites": sites, "planted": planted, "readable": len(ours),
         "mix": [{"site": s, "rounds": int((ours.site == s).sum())} for s in sites],
         "leans": [share_table(pool, sites, filters.team, lean) for lean in sites],
         "heat": heat_cells(seen, sites, size), "heatSize": size, "centres": SITES[filters.map],
@@ -148,11 +170,13 @@ def forecast(train, test, sites):
     """Predicts each later round's site using earlier rounds only."""
     league = favourite(train, sites[0])
     teams = {t: favourite(g, league) for t, g in train.groupby("team")}
-    tables, general = {}, {}
+    overall = {s: float((train.site == s).mean()) for s in sites}
+    tables, general, covered = {}, {}, {}
     for key in set(zip(test.team, test.lean, strict=True)):
-        shares = share_table(train, sites, *key)["sites"]
-        tables[key] = {s["site"]: s["expected"] for s in shares}
-        general[key] = {s["site"]: s["others"] for s in shares}
+        table = share_table(train, sites, *key)
+        covered[key] = table["othersRounds"] > 0
+        tables[key] = {s["site"]: s["expected"] for s in table["sites"]} if covered[key] else overall
+        general[key] = {s["site"]: s["others"] for s in table["sites"]} if covered[key] else overall
     keys = list(zip(test.team, test.lean, strict=True))
     features = [c for c in train if c.split("_")[0] in ("mean", "closest", "near", "casts")]
     model = HistGradientBoostingClassifier(max_iter=150, learning_rate=0.05, max_leaf_nodes=8, random_state=0)
@@ -162,6 +186,7 @@ def forecast(train, test, sites):
         "general": [max(general[k], key=general[k].get) for k in keys],
         "table": [max(tables[k], key=tables[k].get) for k in keys],
         "model": model.predict(test[features]),
+        "covered": [covered[k] for k in keys],
         "general_error": [squared_error(general[k], site) for k, site in zip(keys, test.site, strict=True)],
         "table_error": [squared_error(tables[k], site) for k, site in zip(keys, test.site, strict=True)],
     }, index=test.index)
@@ -178,7 +203,19 @@ def gain_interval(right, series, better, worse, draws=1000, seed=0):
 
 def score(right, series):
     return {"rounds": len(right), "series": int(pd.Series(np.asarray(series)).nunique()),
+            "withPeers": int(right["covered"].sum()), "correct": {name: int(right[name].sum()) for name in FORECASTS},
             **{name: float(right[name].mean()) for name in FORECASTS}}
+
+
+def split(rounds, cut):
+    """Splits by whole series and drops any series that spans the cutoff."""
+    return rounds[rounds.series_ended < cut], rounds[rounds.series_began >= cut]
+
+
+def save(result, path=RESULT_PATH):
+    fresh = path.with_suffix(".new")
+    fresh.write_text(json.dumps(result, indent=1), encoding="utf-8")
+    fresh.replace(path)
 
 
 def run(con, at=READ_AT):
@@ -186,14 +223,15 @@ def run(con, at=READ_AT):
     results, maps = [], {}
     for name, centres in SITES.items():
         rounds, _ = early_reads(con, name, at)
-        later = rounds.series_began >= cut
-        train, test = rounds[~later], rounds[later]
+        train, test = split(rounds, cut) if len(rounds) else (rounds, rounds)
         if len(train) < MIN_TRAIN or test.empty:
             continue
         picks = forecast(train, test, list(centres))
         right = picks.assign(series=test.series, **{f: picks[f] == test.site for f in FORECASTS})
         maps[name] = score(right, right.series)
         results.append(right)
+    if not results:
+        return None
     every = pd.concat(results, ignore_index=True)
     return {
         "at": at, "cutoff": str(cut.date()), "overall": score(every, every.series), "maps": maps,
@@ -211,8 +249,10 @@ def main():
     args = parser.parse_args()
     with connect() as con:
         result = run(con, args.at)
+    if result is None:
+        raise SystemExit(f"No map has {MIN_TRAIN} earlier planted rounds and at least one later one to test on.")
     if args.at == READ_AT:
-        RESULT_PATH.write_text(json.dumps(result, indent=1), encoding="utf-8")
+        save(result)
     print(json.dumps(result, indent=1))
 
 

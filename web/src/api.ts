@@ -55,25 +55,33 @@ export type OperatorProfile = {
   carry: { rounds: number; held: number; games: number; shared_games: number };
 };
 
-export type SiteShare = { site: string; hits: number; others: number };
-export type Lean = { lean: string; rounds: number; othersRounds: number; sites: SiteShare[] };
-export type SiteScore = Record<"rounds" | "series" | "league" | "team" | "lean" | "general" | "table" | "model", number>;
+export type SiteShare = { site: string; hits: number; othersHits: number; others: number | null };
+export type Lean = { lean: string; rounds: number; maps: number; othersRounds: number; othersMaps: number; sites: SiteShare[] };
+export type Method = "league" | "team" | "lean" | "general" | "table" | "model";
+export type SiteScore = Record<Method | "rounds" | "series" | "withPeers", number> & { correct: Record<Method, number> };
 
 export type SiteReads = {
   sample: Sample;
   at: number;
   sites: string[];
   planted: number;
+  readable: number;
   mix: { site: string; rounds: number }[];
   leans: Lean[];
   heat: Record<string, Cell[]>;
   heatSize: number;
   centres: Record<string, [number, number]>;
-  test: { cutoff: string; overall: SiteScore; maps: Record<string, SiteScore> } | null;
+  test: {
+    cutoff: string;
+    overall: SiteScore;
+    maps: Record<string, SiteScore>;
+    tableOverGeneral: { gain: number; low: number; high: number };
+  } | null;
 };
 
 export type EvidenceRow = {
   series: string;
+  session: number;
   game: number;
   round: number;
   date: string;

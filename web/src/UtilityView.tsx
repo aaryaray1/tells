@@ -46,10 +46,10 @@ function Evidence({ finding: f, filters }: { finding: Finding; filters: Filters 
       </thead>
       <tbody>
         {data.map((r) => (
-          <tr key={`${r.series}-${r.game}-${r.round}`}>
+          <tr key={`${r.series}-${r.session}-${r.game}-${r.round}`}>
             <td>{r.date}</td>
             <td>{r.opponent ?? "Unknown"}</td>
-            <td>{r.game}, {r.round}</td>
+            <td>{r.game}, {r.round}{r.session > 1 && ` (feed ${r.session})`}</td>
             <td>{r.time}s</td>
             <td>{r.won ? "Won" : "Lost"}</td>
           </tr>
