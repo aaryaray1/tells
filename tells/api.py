@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 
-from tells import scout, sites
+from tells import mirror, scout, sites
 from tells.abilities import KINDS
 from tells.config import ROOT
 from tells.maps import describe_map
@@ -47,8 +47,14 @@ def early_reads(name):
         return sites.early_reads(con, name)
 
 
-def site_test():
-    return json.loads(sites.RESULT_PATH.read_text(encoding="utf-8")) if sites.RESULT_PATH.exists() else None
+@lru_cache(maxsize=1)
+def mirror_tables():
+    with database().cursor() as con:
+        return mirror.load(con)
+
+
+def saved(path):
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
 def known_map(name):
@@ -105,7 +111,12 @@ def get_operator(con: Con, chosen: Chosen, weapon: str = "Operator"):
 def get_sites(con: Con, chosen: Chosen):
     if chosen.map not in sites.SITES:
         raise HTTPException(404, "This map's sites aren't labelled yet")
-    return sites.site_reads(con, chosen, early_reads(chosen.map)) | {"test": site_test()}
+    return sites.site_reads(con, chosen, early_reads(chosen.map)) | {"test": saved(sites.RESULT_PATH)}
+
+
+@app.get("/api/mirror")
+def get_mirror(con: Con, chosen: Chosen):
+    return mirror.report(con, mirror_tables(), chosen) | {"test": saved(mirror.RESULT_PATH)}
 
 
 @app.get("/api/evidence")

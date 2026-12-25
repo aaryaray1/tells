@@ -47,6 +47,12 @@ from raw_positions p join round_info using (series, session, game, round);
 create table kills as
 select k.* exclude (valid) from raw_kills k join round_info using (series, session, game, round);
 
+create table charges as
+select p.series, p.session, p.game, p.round, p.player,
+       unnest(regexp_extract_all(p.charges, $$["']([^"{}:,]+)["']: \\d+$$, 1)) as ability,
+       unnest(regexp_extract_all(p.charges, $$["'][^"{}:,]+["']: (\\d+)$$, 1))::int as held
+from raw_players p join round_info using (series, session, game, round);
+
 create table teams as select team_id as team, name from meta_teams;
 """
 
@@ -80,7 +86,7 @@ def main():
     fresh.unlink(missing_ok=True)
     with duckdb.connect(str(fresh)) as con:
         build(con, CACHE_DIR / "tables", DATA_DIR)
-        for name in ("matches", "round_info", "player_rounds", "casts", "positions", "kills"):
+        for name in ("matches", "round_info", "player_rounds", "casts", "positions", "kills", "charges"):
             print(name, con.execute(f"select count(*) from {name}").fetchall()[0][0])
     fresh.replace(DB_PATH)
 

@@ -69,6 +69,14 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 - It also counted only plants with a known site as plants. All three were Claude's, and Codex caught them.
 - The first fix still missed players revived on the spot where they died, because positions are only written when they change. Codex caught that too.
 
+**Built, continued**
+- Mirror: the same report on Cloud9, with untraded deaths, early deaths and utility lost at death. Each is compared with teams in the same league on the same maps and sides.
+- Five measures were tried first. Taking the first death and dying repeatedly in one spot did not clearly carry over to later matches, so both were dropped. Results stay in `.cache/mirror_test.json`, made by `python -m tells.mirror`.
+
+**Went wrong, continued**
+- Mirror first compared Cloud9 with every team, and most of those play Game Changers. Using same-league teams changed Cloud9's result. Claude found this while checking whether a finding was real.
+- The matches held out for testing are all Game Changers, because the VCT matches are older. Both test panels now say so.
+
 **Handoffs**
 - Junie, task 04, first run stopped after opening its files, cause unknown. The second run delivered 21 tests, 4 written to fail.
 - Fixed 3: two teammates starting a round with the same weapon counted as one holder, the evidence list stopped at 60 rounds, small stray islands stayed on the map.

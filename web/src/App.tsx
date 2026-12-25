@@ -2,11 +2,12 @@ import { useEffect, useState } from "react";
 import { apiUrl, useApi } from "./api";
 import type { Choice, Choices, MapShape, Options, Sample } from "./api";
 import { capital, dates, plural, sideName } from "./format";
+import { MirrorView } from "./MirrorView";
 import { OperatorView } from "./OperatorView";
 import { SiteView } from "./SiteView";
 import { UtilityView } from "./UtilityView";
 
-const START = { team: "1079", map: "lotus", side: "defender", view: "utility", kind: "placeable", weapon: "Operator" };
+const START = { team: "1079", us: "79", map: "lotus", side: "defender", view: "utility", kind: "placeable", weapon: "Operator" };
 const NARROW = ["player", "agent", "patch", "composition"] as const;
 const NARROW_NAMES = { player: "Player", agent: "Agent", patch: "Patch", composition: "Lineup" };
 
@@ -30,13 +31,15 @@ function Select(props: { label: string; value?: string; options: Choice[]; any?:
 export function App() {
   const [state, setState] = useState<State>(readUrl);
   const { data: options, error } = useApi<Options>(apiUrl("options"));
-  const team = options?.teams.find((t) => t.id === state.team);
+  const slot = state.view === "mirror" ? "us" : "team";
+  const teamId = state[slot];
+  const team = options?.teams.find((t) => t.id === teamId);
   const filters = {
-    team: state.team, map: state.map, side: state.view === "sites" ? "attacker" : state.side || undefined,
+    team: teamId, map: state.map, side: state.view === "sites" ? "attacker" : state.side || undefined,
     player: state.player, agent: state.agent, patch: state.patch, composition: state.composition,
   };
   const { data: shape } = useApi<MapShape>(state.map ? apiUrl(`maps/${state.map}`) : null);
-  const { data: choices } = useApi<Choices>(apiUrl("choices", { team: state.team, map: state.map, side: filters.side }));
+  const { data: choices } = useApi<Choices>(apiUrl("choices", { team: teamId, map: state.map, side: filters.side }));
   const { data: utility } = useApi<{ sample: Sample }>(apiUrl("sample", filters));
 
   useEffect(() => {
@@ -46,12 +49,13 @@ export function App() {
 
   const set = (change: State) => setState((now) => ({ ...now, ...change }));
   const clear = { player: undefined, agent: undefined, patch: undefined, composition: undefined };
-  const playable = options?.maps.filter((m) => team?.maps.includes(m.map)) ?? [];
+  const playable = options?.maps.filter((m) => team?.maps.includes(m.map) || m.map === state.map) ?? [];
+  const show = (view: string) => set((view === "mirror") === (state.view === "mirror") ? { view } : { ...clear, view });
 
   function changeTeam(id?: string) {
     const next = options?.teams.find((t) => t.id === id);
     const maps = options?.maps.filter((m) => next?.maps.includes(m.map)) ?? [];
-    set({ ...clear, team: id, map: maps.some((m) => m.map === state.map) ? state.map : maps[0]?.map });
+    set({ ...clear, [slot]: id, map: maps.some((m) => m.map === state.map) ? state.map : maps[0]?.map });
   }
 
   if (error) return <main className="page"><h1>Tells can't reach its data</h1><p>{error}. Start the Tells server, then reload.</p></main>;
@@ -63,9 +67,10 @@ export function App() {
       <header className="top">
         <span className="brand">Tells</span>
         <nav aria-label="Views">
-          <button type="button" aria-pressed={state.view === "utility"} onClick={() => set({ view: "utility" })}>Utility</button>
-          <button type="button" aria-pressed={state.view === "operator"} onClick={() => set({ view: "operator" })}>Weapons</button>
-          <button type="button" aria-pressed={state.view === "sites"} onClick={() => set({ view: "sites" })}>Site reads</button>
+          <button type="button" aria-pressed={state.view === "utility"} onClick={() => show("utility")}>Utility</button>
+          <button type="button" aria-pressed={state.view === "operator"} onClick={() => show("operator")}>Weapons</button>
+          <button type="button" aria-pressed={state.view === "sites"} onClick={() => show("sites")}>Site reads</button>
+          <button type="button" aria-pressed={state.view === "mirror"} onClick={() => show("mirror")}>Mirror</button>
         </nav>
       </header>
       <div className="title">
@@ -73,7 +78,7 @@ export function App() {
         {sample && <p>{plural(sample.rounds, "round")} from {plural(sample.maps, "map")}{sample.rounds > 0 && `, ${dates(sample)}`}</p>}
       </div>
       <div className="filters">
-        <Select label="Team" value={state.team} onChange={changeTeam}
+        <Select label="Team" value={teamId} onChange={changeTeam}
           options={options.teams.map((t) => ({ id: t.id, name: `${t.name} (${t.latest.slice(0, 7)})`, rounds: t.rounds }))} />
         <Select label="Map" value={state.map} onChange={(map) => set({ ...clear, map })}
           options={playable.map((m) => ({ id: m.map, name: capital(m.map), rounds: m.rounds }))} />
@@ -91,6 +96,8 @@ export function App() {
           onWeapon={(weapon) => set({ weapon })} />
       ) : state.view === "sites" ? (
         <SiteView filters={filters} shape={shape} />
+      ) : state.view === "mirror" ? (
+        <MirrorView filters={filters} shape={shape} team={team?.name ?? "This team"} />
       ) : (
         <UtilityView filters={filters} kinds={options.kinds} shape={shape} kind={state.kind ?? "placeable"}
           onKind={(kind) => set({ kind })} />

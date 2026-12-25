@@ -124,6 +124,14 @@ button { cursor: pointer; }
 .test dd { margin: 0; text-align: right; font-weight: 650; white-space: nowrap; }
 .test dd small { font-weight: 400; color: var(--soft); }
 
+.mirror-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; width: 100%; padding: 0; background: none; border: 0; text-align: left; }
+.mirror-head h3 { margin: 0; }
+.verdict { font-size: 0.8125rem; padding: 1px 8px; border: 1px solid var(--soft); border-radius: 3px; }
+.verdict.is-worse { background: var(--tell); border-color: var(--tell); color: #fff; }
+.mirror-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) 124px; gap: 2px 12px; align-items: center; margin-top: 10px; font-size: 0.875rem; }
+.mirror-row small { grid-column: 2 / -1; color: var(--soft); font-size: 0.8125rem; }
+.mirror-more { margin-top: 12px; }
+
 @media (max-width: 900px) {
   .page { padding: 16px 16px 40px; }
   .split { grid-template-columns: minmax(0, 1fr); gap: 24px; }

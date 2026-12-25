@@ -7,6 +7,7 @@ from tells.habits import expected_rate
 from tells.store import connect
 
 SETUP = "player, agent, map, side, ability"
+LEAGUE = "case when event like 'Game Changers%' then 'Game Changers' else 'VCT' end"
 BANDS = ((0.3, 0.5), (0.5, 0.7), (0.7, 1.01))
 
 CHANCES = {
@@ -51,6 +52,12 @@ where r.n0 >= $earlier and r.n1 >= $later and lh.k > 0
 
 def cutoff(con, share=0.7):
     return con.execute("select quantile_disc(began, $s) from round_info", {"s": share}).fetchall()[0][0]
+
+
+def later_leagues(con, cut):
+    """Names the leagues the held-out matches come from."""
+    query = f"select distinct {LEAGUE} as league from round_info where began >= $cut order by league"
+    return [r[0] for r in con.execute(query, {"cut": cut}).fetchall()]
 
 
 def habits(con, kind, cut, cell=1000, earlier=10, later=8):

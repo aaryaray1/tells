@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier
 
-from tells.backtest import cutoff
+from tells.backtest import cutoff, later_leagues
 from tells.config import CACHE_DIR
 from tells.habits import expected_rate
 from tells.scout import ROUND_KEY, rows, sample
@@ -234,7 +234,7 @@ def run(con, at=READ_AT):
         return None
     every = pd.concat(results, ignore_index=True)
     return {
-        "at": at, "cutoff": str(cut.date()), "overall": score(every, every.series), "maps": maps,
+        "at": at, "cutoff": str(cut.date()), "leagues": later_leagues(con, cut), "overall": score(every, every.series), "maps": maps,
         "tableOverLean": gain_interval(every, every.series, "table", "lean"),
         "tableOverGeneral": gain_interval(every, every.series, "table", "general"),
         "tableErrorOverGeneral": gain_interval(every, every.series, "table_error", "general_error"),

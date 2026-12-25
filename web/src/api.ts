@@ -73,10 +73,50 @@ export type SiteReads = {
   centres: Record<string, [number, number]>;
   test: {
     cutoff: string;
+    leagues: string[];
     overall: SiteScore;
     maps: Record<string, SiteScore>;
     tableOverGeneral: { gain: number; low: number; high: number };
   } | null;
+};
+
+export type Comparison = {
+  hits: number;
+  chances: number;
+  maps: number;
+  rate: number | null;
+  peers: number | null;
+  low: number | null;
+  high: number | null;
+  verdict: "worse" | "better" | "level" | "thin";
+};
+
+export type MirrorMetric = {
+  metric: "untraded" | "early" | "unused";
+  here: Comparison;
+  everywhere: Comparison;
+  people: { player: string; name: string; hits: number; chances: number; rate: number; peers: number }[];
+  heat: Cell[];
+  abilities: { ability: string; hits: number; chances: number; peers: number }[];
+};
+
+export type MirrorTest = {
+  teams: number;
+  correlation: number;
+  low: number;
+  high: number;
+  worstTeams: number;
+  worstEarlier: number;
+  worstLater: number;
+};
+
+export type Mirror = {
+  sample: Sample;
+  metrics: MirrorMetric[];
+  heatSize: number;
+  tradeSeconds: number;
+  earlySeconds: number;
+  test: { cutoff: string; leagues: string[]; metrics: Record<MirrorMetric["metric"], MirrorTest | null> } | null;
 };
 
 export type EvidenceRow = {

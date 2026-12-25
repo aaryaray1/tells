@@ -37,7 +37,8 @@ def inputs(tmp_path_factory):
                     rows["players"].append({**round_key, "player": player, "name": f"Name {i}",
                                             "team": team, "side": "attack" if team == attack else "defense",
                                             "agent": agent, "weapon": "rifle", "armor": 50,
-                                            "loadout": 4000, "x": i, "y": i + 1})
+                                            "loadout": 4000, "x": i, "y": i + 1,
+                                            "charges": str({"trapwire": 2, "viper's-pit": 0})})
                     rows["positions"].append({**round_key, "player": player, "t": 2.0, "x": i, "y": i + 1})
                 for ability in ("trapwire", "future-ability"):
                     rows["casts"].append({**round_key, "player": "player-0", "ability": ability,
@@ -94,6 +95,12 @@ def test_invalid_sessions_are_excluded_from_all_match_tables(store):
         assert store.execute(f"select session, count(*) from {table} group by session order by session").fetchall() == [
             (1, count), (2, count),
         ]
+
+
+def test_charges_are_read_per_ability_even_with_an_apostrophe(store):
+    assert store.execute("select ability, held, count(*) from charges group by all order by ability").fetchall() == [
+        ("trapwire", 2, 40), ("viper's-pit", 0, 40),
+    ]
 
 
 def test_two_sessions_keep_each_round_once_with_its_own_metadata(store):
