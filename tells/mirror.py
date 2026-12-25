@@ -5,17 +5,17 @@ import numpy as np
 import pandas as pd
 
 from tells.abilities import CATALOGUE
-from tells.backtest import LEAGUE, cutoff
-from tells.config import CACHE_DIR
+from tells.backtest import cutoff
+from tells.results import save
 from tells.scout import COLUMNS, sample
-from tells.sites import save, split
-from tells.store import connect
+from tells.sites import split
+from tells.store import LEAGUE, connect
 
-RESULT_PATH = CACHE_DIR / "mirror_test.json"
 TRADE_SECONDS = 5
 EARLY_SECONDS = 20
 MIN_CHANCES = 30
 MIN_SERIES = 3
+MIN_GROUP_CHANCES = 20
 MIN_PEER_CHANCES = 100
 MIN_PEER_SERIES = 5
 MIN_TEAM_CHANCES = 150
@@ -51,20 +51,26 @@ from deaths d
 """
 HELD = f"""
 with deaths as ({DEATHS} qualify row_number() over (partition by k.series, k.session, k.game, k.round, p.player
-                                                    order by k.t desc) = 1)
+                                                    order by k.t desc) = 1),
+final as (select d.* from deaths d where not exists (
+    select 1 from revives v
+    where v.series = d.series and v.session = d.session and v.game = d.game and v.round = d.round
+      and v.player = d.player and v.t >= d.t))
 select d.*, c.ability, not exists (
     select 1 from casts u
     where u.series = d.series and u.session = d.session and u.game = d.game and u.round = d.round
-      and u.player = d.player and u.ability = c.ability and u.t between 0 and d.t) as unused
-from deaths d join charges c using (series, session, game, round, player)
+      and u.player = d.player and u.ability = c.ability and u.t >= 0) as unused
+from final d join charges c using (series, session, game, round, player)
 where c.held = 1 and list_contains($single, c.ability)
 """
+DATES = "select series, min(began) as series_began, max(began) as series_ended from round_info group by series"
 
 
 def load(con):
     """Returns one table per metric, with a row for every chance and whether it went wrong."""
-    deaths = con.execute(TRADES, {"window": TRADE_SECONDS}).df()
-    held = con.execute(HELD, {"single": list(SINGLE_USE)}).df()
+    dates = con.execute(DATES).df()
+    deaths = con.execute(TRADES, {"window": TRADE_SECONDS}).df().merge(dates, on="series")
+    held = con.execute(HELD, {"single": list(SINGLE_USE)}).df().merge(dates, on="series")
     kills = deaths[deaths.kind == "kill"]
     return {
         "untraded": prepare(kills.assign(bad=kills.untraded, group=alike(kills))),
@@ -77,16 +83,19 @@ def alike(table):
     return table.league + table["map"] + table.side
 
 
-def prepare(table):
-    """Adds quick ids and how often other teams go wrong in the same league, map, side and ability."""
+def prepare(table, least=MIN_GROUP_CHANCES, matches=MIN_PEER_SERIES):
+    """Adds quick ids and other teams' rate in the same group, left empty where they played too little."""
     ids = {"round_id": table.groupby(ROUND).ngroup(), "game_id": table.groupby(GAME).ngroup(),
            "group": table.groupby("group").ngroup()}
     table = table.assign(bad=table.bad.astype(float), **ids)
-    whole = table.groupby("group").bad.agg(["sum", "count"])
-    own = table.groupby(["group", "team"]).bad.agg(["sum", "count"])
-    others = own.rsub(whole.reindex(own.index, level="group"))
-    peers = (others["sum"] / others["count"].where(others["count"] > 0)).rename("peers")
-    return table.join(peers, on=["group", "team"])
+    whole = table.groupby("group").agg(bad=("bad", "sum"), tried=("bad", "size"), series=("series", "nunique"))
+    pairs = table[["group", "team", "series"]].drop_duplicates()
+    alone = pairs[~pairs.duplicated(["group", "series"], keep=False)].groupby(["group", "team"]).size()
+    own = table.groupby(["group", "team"]).agg(bad=("bad", "sum"), tried=("bad", "size"))
+    own["series"] = alone.reindex(own.index, fill_value=0)
+    others = whole.reindex(own.index, level="group") - own
+    enough = (others.tried >= max(least, 1)) & (others.series >= matches)
+    return table.join((others.bad / others.tried).where(enough).rename("peers"), on=["group", "team"])
 
 
 def chosen(table, filters, skip=()):
@@ -105,58 +114,56 @@ def rivals(table, rows):
 
 def counts(rows):
     return {"hits": int(rows.bad.sum()), "chances": len(rows), "rounds": int(rows.round_id.nunique()),
-            "maps": int(rows.game_id.nunique()), "rate": float(rows.bad.mean()) if len(rows) else None}
+            "maps": int(rows.game_id.nunique()), "series": int(rows.series.nunique()),
+            "rate": float(rows.bad.mean()) if len(rows) else None}
 
 
-def tally(rows, groups):
+def tally(rows, series, groups):
     """Sums misses and chances into one row per series and one column per group."""
-    codes, series = pd.factorize(rows.series)
-    places = groups.get_indexer(rows.group)
+    places = (series.get_indexer(rows.series), groups.get_indexer(rows.group))
     missed, tried = np.zeros((len(series), len(groups))), np.zeros((len(series), len(groups)))
-    np.add.at(missed, (codes, places), rows.bad.to_numpy())
-    np.add.at(tried, (codes, places), 1)
+    np.add.at(missed, places, rows.bad.to_numpy())
+    np.add.at(tried, places, 1)
     return missed, tried
 
 
-def redraw(table, draws, rng):
-    missed, tried = table
-    weights = rng.multinomial(len(missed), np.full(len(missed), 1 / len(missed)), size=draws).astype(float)
-    return weights @ missed, weights @ tried
+def weigh(size, draws, rng):
+    return rng.multinomial(size, np.full(size, 1 / size), size=draws).astype(float) if size else np.zeros((draws, 0))
 
 
 def gap_interval(rows, others, draws=1000, seed=0):
-    """Resamples whole series on both sides, so thin peer groups widen the interval."""
-    groups, rng = pd.Index(others.group.unique()), np.random.default_rng(seed)
-    ours, theirs = tally(rows, groups), tally(others, groups)
-    base = theirs[0].sum(axis=0) / theirs[1].sum(axis=0)
-    missed, tried = redraw(ours, draws, rng)
-    peer_missed, peer_tried = redraw(theirs, draws, rng)
+    """Resamples whole series, giving a series both sides played the same weight on both."""
+    ours, rng = pd.Index(rows.series.unique()), np.random.default_rng(seed)
+    series = ours.append(pd.Index(others.series.unique()).difference(ours))
+    groups = pd.Index(others.group.unique())
+    weights = np.hstack([weigh(len(ours), draws, rng), weigh(len(series) - len(ours), draws, rng)])
+    missed, tried = (weights @ part for part in tally(rows, series, groups))
+    table = tally(others, series, groups)
+    base = table[0].sum(axis=0) / table[1].sum(axis=0)
+    peer_missed, peer_tried = (weights @ part for part in table)
     rates = np.divide(peer_missed, peer_tried, out=np.tile(base, (draws, 1)), where=peer_tried > 0)
     low, high = np.percentile((missed - tried * rates).sum(axis=1) / tried.sum(axis=1), [2.5, 97.5])
     return float(low), float(high)
 
 
-def compare(table, rows):
-    """Compares a team with its peers, keeping the team's full record even where nobody else can be matched."""
-    matched = rows[rows.peers.notna()]
-    others = rivals(table, matched)
-    out = {**counts(rows), "matched": len(matched), "others": counts(others), "matchedRate": None, "peers": None,
-           "low": None, "high": None, "verdict": "thin"}
-    if len(matched) == 0:
-        return out
-    low, high = gap_interval(matched, others)
-    out |= {"matchedRate": float(matched.bad.mean()), "peers": float(matched.peers.mean()), "low": low, "high": high}
-    enough = (len(matched) >= MIN_CHANCES and matched.series.nunique() >= MIN_SERIES
-              and len(others) >= MIN_PEER_CHANCES and others.series.nunique() >= MIN_PEER_SERIES)
-    if enough:
-        out["verdict"] = "worse" if low > 0 else "better" if high < 0 else "level"
-    return out
-
-
 def brief(table, rows):
+    """Gives a full record, the part that can be compared, and what other teams did there."""
     matched = rows[rows.peers.notna()]
-    return {**counts(rows), "peers": float(matched.peers.mean()) if len(matched) else None,
-            "others": counts(rivals(table, matched))}
+    return {**counts(rows), "matched": counts(matched), "others": counts(rivals(table, matched)),
+            "peers": float(matched.peers.mean()) if len(matched) else None}
+
+
+def compare(table, rows):
+    out = {**brief(table, rows), "low": None, "high": None, "verdict": "thin"}
+    ours, theirs = out["matched"], out["others"]
+    if ours["chances"] == 0:
+        return out
+    matched = rows[rows.peers.notna()]
+    out["low"], out["high"] = gap_interval(matched, rivals(table, matched))
+    if (ours["chances"] >= MIN_CHANCES and ours["series"] >= MIN_SERIES
+            and theirs["chances"] >= MIN_PEER_CHANCES and theirs["series"] >= MIN_PEER_SERIES):
+        out["verdict"] = "worse" if out["low"] > 0 else "better" if out["high"] < 0 else "level"
+    return out
 
 
 def people(table, rows, limit=6):
@@ -173,8 +180,9 @@ def heat(rows, size):
 
 def abilities(table, rows, limit=5, least=10):
     out = [{"ability": CATALOGUE[key].name if key in CATALOGUE else key, **brief(table, group)}
-           for key, group in rows.groupby("ability") if len(group) >= least]
-    return sorted((a for a in out if a["peers"] is not None), key=lambda a: a["peers"] - a["rate"])[:limit]
+           for key, group in rows.groupby("ability")]
+    out = [a for a in out if a["matched"]["chances"] >= least]
+    return sorted(out, key=lambda a: a["peers"] - a["matched"]["rate"])[:limit]
 
 
 def report(con, tables, filters, size=250):
@@ -192,12 +200,11 @@ def report(con, tables, filters, size=250):
             "tradeSeconds": TRADE_SECONDS, "earlySeconds": EARLY_SECONDS}
 
 
-def persistence(table, cut, least=MIN_TEAM_CHANCES, draws=1000, seed=0):
+def persistence(table, cut, least=MIN_TEAM_CHANCES, draws=1000, seed=0, **peers):
     """Checks whether teams that were worse than their peers before the cutoff still are after it."""
-    dates = table.groupby("series").began.agg(series_began="min", series_ended="max")
     parts, halves = [], []
-    for half in split(table.drop(columns="peers").join(dates, on="series"), cut):
-        half = prepare(half)
+    for half in split(table.drop(columns="peers"), cut):
+        half = prepare(half, **peers)
         half = half[half.peers.notna()]
         gaps = (half.bad - half.peers).groupby(half.team).agg(["mean", "count"])
         parts.append(gaps[gaps["count"] >= least]["mean"])
@@ -211,8 +218,9 @@ def persistence(table, cut, least=MIN_TEAM_CHANCES, draws=1000, seed=0):
         redrawn = np.array([np.corrcoef(values[p].T)[0, 1] for p in picks])
     low, high = np.percentile(redrawn[np.isfinite(redrawn)], [2.5, 97.5])
     worst = both[both.earlier >= both.earlier.quantile(0.75)]
-    later = halves[1]
-    return {"teams": len(both), "leagues": sorted(later[later.team.isin(both.index)].league.unique()),
+    earlier, later = (half[half.team.isin(both.index)] for half in halves)
+    return {"teams": len(both), "leagues": sorted(later.league.unique()),
+            "earlier": counts(earlier), "later": counts(later),
             "correlation": float(both.earlier.corr(both.later)), "low": float(low), "high": float(high),
             "worstTeams": len(worst), "worstEarlier": float(worst.earlier.mean()), "worstLater": float(worst.later.mean())}
 
@@ -221,8 +229,8 @@ def main():
     argparse.ArgumentParser(description="Do a team's weak spots carry over to later matches?").parse_args()
     with connect() as con:
         cut, tables = cutoff(con), load(con)
-    result = {"cutoff": str(cut.date()), "metrics": {name: persistence(tables[name], cut) for name in METRICS}}
-    save(result, RESULT_PATH)
+        result = {"cutoff": str(cut.date()), "metrics": {name: persistence(tables[name], cut) for name in METRICS}}
+        save(con, "mirror", result)
     print(json.dumps(result, indent=1))
 
 

@@ -4,21 +4,24 @@ import numpy as np
 import pandas as pd
 
 from tells.habits import expected_rate
-from tells.store import connect
+from tells.results import save
+from tells.scout import MIN_PEER_ROUNDS
+from tells.store import LEAGUE, connect
 
-SETUP = "player, league, agent, map, side, ability"
+SETUP = "player, team, league, agent, map, side, ability"
 PEERS = "league, agent, map, side, ability"
-LEAGUE = "case when event like 'Game Changers%' then 'Game Changers' else 'VCT' end"
 BANDS = ((0.3, 0.5), (0.5, 0.7), (0.7, 1.01))
+KINDS = ("placeable", "recon", "smoke", "stall", "flash")
 
 CHANCES = {
     "utility": f"""
-        select p.series, p.session, p.game, p.round, p.player, {LEAGUE} as league, p.agent, p.map, p.side, p.began, a.ability
+        select p.series, p.session, p.game, p.round, p.player, p.team, {LEAGUE} as league, p.agent, p.map, p.side, a.ability
         from player_rounds p
-        join (select agent, ability from player_rounds join casts using (series, session, game, round, player)
-              where kind = $kind and began < $cut group by all having count(*) >= 200) a using (agent)""",
+        join (select distinct agent, ability from player_rounds join casts using (series, session, game, round, player)
+              where kind = $kind) a using (agent)""",
     "operator": f"""
-        select series, session, game, round, player, {LEAGUE} as league, 'any' as agent, map, side, began, 'operator' as ability
+        select series, session, game, round, player, team, {LEAGUE} as league, 'any' as agent, map, side,
+               'operator' as ability
         from player_rounds where weapon = 'Operator' and $kind = 'operator'""",
 }
 EVENTS = {
@@ -37,17 +40,22 @@ events as ({events}),
 spans as (select series, min(began) as series_began, max(began) as series_ended from round_info group by series),
 split as (select chances.*, series_began >= $cut as later from chances join spans using (series)
           where series_ended < $cut or series_began >= $cut),
-rounds as (select {setup}, count(*) filter (not later) as n0, count(*) filter (later) as n1
+rounds as (select {setup}, count(*) filter (not later) as n0, count(*) filter (later) as n1,
+                  list(distinct series order by series) filter (later) as held
            from split group by all),
 hits as (select {setup}, cx, cy, count(*) filter (not later) as k0, count(*) filter (later) as k1
          from split join events using (series, session, game, round, player, ability) group by all),
-league_rounds as (select {peers}, sum(n0) as n from rounds group by all),
-league_hits as (select {peers}, cx, cy, sum(k0) as k from hits group by all)
-select {setup}, cx, cy, coalesce(h.k0, 0) as k0, coalesce(h.k1, 0) as k1, r.n0, r.n1,
-       (lh.k - coalesce(h.k0, 0)) / nullif(lr.n - r.n0, 0) as others
+team_rounds as (select team, {peers}, sum(n0) as n from rounds group by all),
+team_hits as (select team, {peers}, cx, cy, sum(k0) as k from hits group by all),
+league_rounds as (select {peers}, sum(n) as n from team_rounds group by all),
+league_hits as (select {peers}, cx, cy, sum(k) as k from team_hits group by all)
+select {setup}, cx, cy, coalesce(h.k0, 0) as k0, coalesce(h.k1, 0) as k1, r.n0, r.n1, r.held,
+       lr.n - tr.n as peers, (lh.k - coalesce(th.k, 0)) / nullif(lr.n - tr.n, 0) as others
 from rounds r
 join league_hits lh using ({peers})
 join league_rounds lr using ({peers})
+join team_rounds tr using (team, {peers})
+left join team_hits th using (team, {peers}, cx, cy)
 left join hits h using ({setup}, cx, cy)
 where r.n0 >= $earlier and r.n1 >= $later and lh.k > 0
 """
@@ -63,6 +71,11 @@ def habits(con, kind, cut, cell=1000, earlier=10, later=8):
     return con.execute(query, {"kind": kind, "cut": cut, "cell": cell, "earlier": earlier, "later": later}).df()
 
 
+def forecast_on_screen(frame, least_peers=MIN_PEER_ROUNDS):
+    """Keeps the habits the Utility screen would have forecast from the earlier matches."""
+    return frame[(frame.k0 > 0) & (frame.peers >= least_peers) & (frame.k0 / frame.n0 > frame.others)]
+
+
 def bands(frame):
     past, future = frame.k0 / frame.n0, frame.k1 / frame.n1
     rows = []
@@ -75,9 +88,9 @@ def bands(frame):
     return pd.DataFrame(rows)
 
 
-def errors(frame, weight=12.0, draws=500, seed=0):
+def errors(frame, weight=12.0, draws=500, seed=0, floor=0.3):
     """Compares three forecasts of the later rate, resampling players for the interval."""
-    frame = frame[frame.others.notna() & ((frame.k0 / frame.n0 >= 0.3) | (frame.others >= 0.3))]
+    frame = frame[frame.others.notna() & ((frame.k0 / frame.n0 >= floor) | (frame.others >= floor))]
     if frame.empty:
         return None
     future = frame.k1 / frame.n1
@@ -99,19 +112,38 @@ def errors(frame, weight=12.0, draws=500, seed=0):
             "blend": mean["blend"], "gain": gain, "low": low, "high": high}
 
 
+def by_league(frame):
+    """Scores the forecasts the screen would show, one result per league."""
+    out = {}
+    for league, group in forecast_on_screen(frame).groupby("league"):
+        found = errors(group, floor=0)
+        if found and np.isfinite(found["gain"]):
+            setups = group.drop_duplicates(["player", "team", "agent", "map", "side"])
+            held = {series for one in setups.held for series in one}
+            out[league] = {k: float(v) for k, v in found.items()} | {
+                "habits": found["habits"], "players": found["players"], "rounds": int(setups.n1.sum()), "series": len(held)}
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(description="Do habits from earlier matches hold in later ones?")
     parser.add_argument("--cell", type=int, default=1000)
     parser.add_argument("--share", type=float, default=0.7, help="share of rounds before the cutoff")
     args = parser.parse_args()
     with connect() as con:
-        cut = cutoff(con, args.share)
+        cut, screen = cutoff(con, args.share), {}
         print("cutoff", cut)
-        for kind in ("placeable", "recon", "smoke", "stall", "flash", "operator"):
+        for kind in (*KINDS, "operator"):
             frame = habits(con, kind, cut, args.cell)
             print(f"\n{kind}")
             print(bands(frame).round(3).to_string(index=False))
-            print({k: round(float(v), 4) for k, v in (errors(frame) or {}).items()})
+            print("all strong habits", {k: round(float(v), 4) for k, v in (errors(frame) or {}).items()})
+            if kind in KINDS:
+                screen[kind] = by_league(frame)
+                for league, found in screen[kind].items():
+                    print("forecast on screen,", league, {k: round(v, 4) for k, v in found.items()})
+        if args.cell == 1000 and args.share == 0.7:
+            save(con, "habits", {"cutoff": str(cut.date()), "kinds": screen})
 
 
 if __name__ == "__main__":

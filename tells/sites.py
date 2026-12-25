@@ -6,13 +6,12 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier
 
-from tells.backtest import LEAGUE, cutoff
-from tells.config import CACHE_DIR
+from tells.backtest import cutoff
 from tells.habits import expected_rate
+from tells.results import save
 from tells.scout import ROUND_KEY, rows, sample
-from tells.store import connect
+from tells.store import LEAGUE, connect
 
-RESULT_PATH = CACHE_DIR / "site_test.json"
 READ_AT = 10
 PLANT_GAP = 5
 MIN_TRAIN = 150
@@ -213,12 +212,6 @@ def split(rounds, cut):
     return rounds[rounds.series_ended < cut], rounds[rounds.series_began >= cut]
 
 
-def save(result, path=RESULT_PATH):
-    fresh = path.with_suffix(".new")
-    fresh.write_text(json.dumps(result, indent=1, allow_nan=False), encoding="utf-8")
-    fresh.replace(path)
-
-
 def run(con, at=READ_AT):
     cut = cutoff(con)
     results, maps = [], {}
@@ -250,10 +243,10 @@ def main():
     args = parser.parse_args()
     with connect() as con:
         result = run(con, args.at)
+        if result and args.at == READ_AT:
+            save(con, "sites", result)
     if result is None:
         raise SystemExit(f"No map has {MIN_TRAIN} earlier planted rounds and at least one later one to test on.")
-    if args.at == READ_AT:
-        save(result)
     print(json.dumps(result, indent=1))
 
 

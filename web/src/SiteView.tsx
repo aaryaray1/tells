@@ -111,7 +111,9 @@ export function SiteView({ filters, shape }: { filters: Record<string, string | 
               <span><i className="key-others" />This team so far</span>
             </p>
             <ol className="reads">{data.leans.map((lean) => <LeanRow key={lean.lean} lean={lean} />)}</ol>
-            {data.test && <TestResult test={data.test} map={shape.map} />}
+            {data.test
+              ? <TestResult test={data.test} map={shape.map} />
+              : <p className="note">The check on later matches hasn't been run for this data yet, so treat these forecasts as untested.</p>}
           </>
         )}
       </section>

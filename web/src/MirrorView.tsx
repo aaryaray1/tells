@@ -22,25 +22,27 @@ const points = (gap: number) => `${Math.abs(gap * 100).toFixed(1)} points`;
 const versus = (gap: number) =>
   Math.abs(gap) < 0.0005 ? "level with others" : `${points(gap)} ${gap > 0 ? "worse" : "better"} than others`;
 const sizes = (c: Counts, unit: string) =>
-  `${plural(c.chances, unit, unit === "ability" ? "abilities" : `${unit}s`)}, ${plural(c.rounds, "round")}, ${plural(c.maps, "map")}`;
+  `${plural(c.chances, unit, unit === "ability" ? "abilities" : `${unit}s`)}, ${plural(c.rounds, "round")}, ${plural(c.maps, "map")}, ${plural(c.series, "series", "series")}`;
 
 function Row({ label, data, unit }: { label: string; data: Comparison; unit: string }) {
   if (data.rate === null) return <p className="note">{label}: no rounds.</p>;
-  const partial = data.peers !== null && data.matched < data.chances;
+  const { matched } = data;
+  const partial = matched.chances < data.chances;
+  const shown = matched.rate === null ? data : matched;
   return (
     <div className="mirror-row">
       <span>{label}</span>
       <span className="read-track">
-        <i style={{ width: percent(data.rate) }} />
+        <i style={{ width: percent(shown.rate ?? 0) }} />
         {data.peers !== null && <span className="bar-others" style={{ left: percent(data.peers) }} />}
       </span>
-      <span className="read-count"><b>{percent(data.rate)}</b> {data.hits} of {data.chances}</span>
+      <span className="read-count"><b>{percent(shown.rate ?? 0)}</b> {shown.hits} of {shown.chances}</span>
       <small>
-        {VERDICTS[data.verdict]}. This team: {sizes(data, unit)}.{" "}
+        {VERDICTS[data.verdict]}. This team: {sizes(shown, unit)}.{" "}
         {data.peers === null
-          ? "No other team in this league to compare with."
+          ? "Other teams in this league played too little here to compare."
           : `Others ${percent(data.peers)}, matched to this team's mix, from ${sizes(data.others, unit)}.`}
-        {partial && ` Compared on ${data.matched} of ${data.chances}, where this team is at ${percent(data.matchedRate ?? 0)}.`}
+        {partial && matched.rate !== null && ` ${data.chances - matched.chances} more had too few others to compare. With them, this team is at ${percent(data.rate)} (${data.hits} of ${data.chances}).`}
       </small>
     </div>
   );
@@ -52,21 +54,32 @@ function Breakdown({ caption, head, rows, unit }: {
   return (
     <table className="evidence">
       <caption>{caption}</caption>
-      <thead><tr><th>{head}</th><th>This team</th><th>Others</th><th>Others' sample</th></tr></thead>
+      <thead><tr><th>{head}</th><th>Compared</th><th>Others</th><th>All</th></tr></thead>
       <tbody>
-        {rows.map((r) => (
+        {rows.flatMap((r) => [
           <tr key={r.key}>
-            <td>{r.name}</td><td>{r.hits} of {r.chances}, {plural(r.maps, "map")}</td>
-            <td>{r.peers === null ? "None" : percent(r.peers)}</td><td>{sizes(r.others, unit)}</td>
-          </tr>
-        ))}
+            <td>{r.name}</td>
+            <td>{r.matched.rate === null ? "None" : `${percent(r.matched.rate)}, ${r.matched.hits} of ${r.matched.chances}`}</td>
+            <td>{r.peers === null ? "None" : percent(r.peers)}</td>
+            <td>{r.hits} of {r.chances}</td>
+          </tr>,
+          <tr key={`${r.key}-samples`} className="samples">
+            <td colSpan={4}>Compared: {sizes(r.matched, unit)}. Others: {sizes(r.others, unit)}.</td>
+          </tr>,
+        ])}
       </tbody>
     </table>
   );
 }
 
-function lasting(test: MirrorTest) {
-  return `Does it last? The ${test.worstTeams} lowest-ranked of ${test.teams} teams were ${versus(test.worstEarlier)} in earlier matches, and ${versus(test.worstLater)} in later ones. ${test.low > 0 ? "Earlier and later results are linked across teams." : "There is no clear link between earlier and later results across teams."} ${leagueNote(test.leagues)} This is exploratory: the same later matches helped pick these measures.`;
+function link(test: MirrorTest) {
+  if (test.low > 0) return "Earlier and later results are linked across teams.";
+  if (test.high < 0) return "Teams that did worse earlier tended to do better later.";
+  return "There is no clear link between earlier and later results across teams.";
+}
+
+function lasting(test: MirrorTest, unit: string) {
+  return `Does it last? The ${test.worstTeams} lowest-ranked of ${test.teams} teams were ${versus(test.worstEarlier)} in earlier matches, and ${versus(test.worstLater)} in later ones. ${link(test)} All ${test.teams} teams: ${sizes(test.earlier, unit)} earlier, and ${sizes(test.later, unit)} later. ${leagueNote(test.leagues)} This is exploratory: the same later matches helped pick these measures.`;
 }
 
 function Metric({ data, map, open, onOpen, test, rule }: {
@@ -93,7 +106,9 @@ function Metric({ data, map, open, onOpen, test, rule }: {
             <Breakdown caption={`Abilities lost most on ${capital(map)}, compared with others`} head="Ability" unit={unit}
               rows={data.abilities.map((a) => ({ ...a, key: a.ability, name: a.ability }))} />
           )}
-          {test && <p className="note">{lasting(test)}</p>}
+          <p className="note">
+            {test ? lasting(test, unit) : "Does it last? There is no check on later matches for this data yet."}
+          </p>
         </div>
       )}
     </li>
@@ -113,7 +128,7 @@ export function MirrorView({ filters, shape, team }: {
   const rules: Record<MirrorMetric["metric"], string> = {
     untraded: `Killed by an enemy, and no teammate killed that enemy within ${data?.tradeSeconds ?? 5} seconds.`,
     early: `Died in the first ${data?.earlySeconds ?? 20} seconds after the barriers dropped, for any reason.`,
-    unused: "Held when the barriers dropped and not cast before the player's last death of the round. Only abilities that come one at a time are counted.",
+    unused: "Held when the barriers dropped and never cast in a round the player died in. Players revived after their last death are left out. Only abilities that come one at a time are counted.",
   };
 
   return (

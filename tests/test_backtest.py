@@ -4,7 +4,7 @@ import duckdb
 import pandas as pd
 import pytest
 
-from tells.backtest import bands, cutoff, errors, habits
+from tells.backtest import bands, by_league, cutoff, errors, forecast_on_screen, habits
 
 
 @pytest.fixture
@@ -13,7 +13,7 @@ def backtest_db():
     con.execute("""
         create table player_rounds (
             series varchar, session varchar, game int, round int, player varchar,
-            agent varchar, map varchar, side varchar, began timestamp, weapon varchar, event varchar
+            agent varchar, map varchar, side varchar, began timestamp, weapon varchar, event varchar, team varchar
         )
     """)
     con.execute("""
@@ -33,11 +33,11 @@ def backtest_db():
     con.close()
 
 
-def add_round(con, player, number, day, weapon="Rifle", series=None, event="VCT"):
+def add_round(con, player, number, day, weapon="Rifle", series=None, event="VCT", team=None):
     began = datetime(2025, 1, 1) + timedelta(days=day)
     con.execute(
-        "insert into player_rounds values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [series or f"{player}-{number}", "session", 1, number, player, "Cypher", "Map", "attack", began, weapon, event],
+        "insert into player_rounds values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [series or f"{player}-{number}", "session", 1, number, player, "Cypher", "Map", "attack", began, weapon, event, team or player],
     )
     con.execute("insert into round_info values (?, ?)", [series or f"{player}-{number}", began])
 
@@ -163,11 +163,10 @@ def test_errors_returns_none_for_empty_or_filtered_frame():
     assert errors(frame) is None
 
 
-def test_future_casts_do_not_make_a_rare_past_ability_eligible(backtest_db):
+def test_future_casts_do_not_make_an_unseen_ability_eligible(backtest_db):
     con = backtest_db
     add_round(con, "alpha", 1, 0)
     add_round(con, "alpha", 2, 3)
-    add_casts(con, "alpha", 1, count=199)
     cut = datetime(2025, 1, 4)
     before = habits(con, "placeable", cut, earlier=1, later=1)
     add_casts(con, "alpha", 2)
@@ -216,6 +215,31 @@ def test_missing_other_players_does_not_imply_zero_rate(backtest_db):
     con.execute("insert into positions values ('alpha-1', 'session', 1, 1, 'alpha', 10, 100, 100)")
     frame = habits(con, "operator", datetime(2025, 1, 4), earlier=2, later=2)
     assert pd.isna(frame.iloc[0].others)
+
+
+def test_teammates_and_former_teams_follow_the_screen(utility_data):
+    con = utility_data
+    cut = datetime(2025, 1, 4)
+    for number in (10, 11):
+        add_round(con, "mate", number, 1, team="alpha")
+        add_casts(con, "mate", number)
+        add_round(con, "alpha", number, 1, team="old")
+    frame = habits(con, "placeable", cut, earlier=2, later=2)
+    alpha = frame[(frame.player == "alpha") & (frame.cx == 0)].iloc[0]
+    assert (alpha.team, alpha.k0, alpha.n0, alpha.peers) == ("alpha", 1, 3, 7)
+    assert alpha.others == pytest.approx(2 / 7)
+
+
+def test_only_forecasts_the_screen_shows_are_scored():
+    rows = [{"player": p, "team": p, "league": "VCT", "agent": "a", "map": "m", "side": "s", "k0": k0, "n0": 10, "k1": 1,
+             "n1": 10, "others": others, "peers": n, "held": ["x", "y"]}
+            for p, k0, others, n in (("shown", 2, 0.1, 30), ("unseen", 0, 0.0, 30), ("usual", 2, 0.2, 30), ("few", 2, 0.1, 29))]
+    frame = pd.DataFrame(rows)
+    assert list(forecast_on_screen(frame).player) == ["shown"]
+    result = by_league(frame)
+    assert list(result) == ["VCT"]
+    assert [result["VCT"][k] for k in ("habits", "players", "rounds", "series")] == [1, 1, 10, 2]
+
 
 def test_other_leagues_never_count_as_others(utility_data):
     before = habits(utility_data, "placeable", datetime(2025, 1, 4), earlier=2, later=2)

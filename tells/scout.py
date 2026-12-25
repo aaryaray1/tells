@@ -1,8 +1,8 @@
 from dataclasses import dataclass, field
 
 from tells.abilities import KINDS, describe
-from tells.backtest import LEAGUE
 from tells.habits import Habit
+from tells.store import LEAGUE
 
 CELL = 1000
 PHASES = ((0, 20), (20, 40), (40, 140))
@@ -36,6 +36,7 @@ class Finding:
     name: str
     agent: str
     side: str
+    league: str
     ability: str
     x: float
     y: float
@@ -50,7 +51,7 @@ class Finding:
     def as_dict(self):
         low, high = self.habit.interval
         return {
-            "player": self.player, "name": self.name, "agent": self.agent, "side": self.side,
+            "player": self.player, "name": self.name, "agent": self.agent, "side": self.side, "league": self.league,
             "ability": self.ability, "abilityName": describe(self.ability).name, "kind": self.kind,
             "x": round(self.x), "y": round(self.y), "aim": self.aim, "time": round(self.time, 1),
             "cell": self.cell, "hits": self.habit.hits, "rounds": self.habit.rounds,
@@ -99,29 +100,28 @@ def sample(con, filters):
 
 
 UTILITY = """
-with mine as (select * from player_rounds where {where}),
-chances as (select player, any_value(name) as name, agent, side, count(*) as rounds,
-                   count(distinct (series, session, game)) as maps from mine group by player, agent, side),
-used as (select m.player, m.agent, m.side, c.ability, c.kind, floor(c.x / $cell)::int as cx,
+with mine as (select *, {league} as league from player_rounds where {where}),
+chances as (select player, any_value(name) as name, agent, side, league, count(*) as rounds,
+                   count(distinct (series, session, game)) as maps from mine group by player, agent, side, league),
+used as (select m.player, m.agent, m.side, m.league, c.ability, c.kind, floor(c.x / $cell)::int as cx,
                 floor(c.y / $cell)::int as cy, avg(c.x) as x, avg(c.y) as y, avg(c.vx) as vx, avg(c.vy) as vy,
                 median(c.t) as time, count(distinct ({key})) as hits
          from mine m join casts c using ({key}, player)
          where c.x is not null and c.kind = any($kinds) and ($ability is null or c.ability = $ability)
          group by all),
-others as (select * from player_rounds where map = $map and team <> $team
-           and {league} in (select {league} from mine)),
-peers as (select agent, side, count(*) as rounds, count(distinct (series, session, game)) as maps
+others as (select *, {league} as league from player_rounds where map = $map and team <> $team),
+peers as (select agent, side, league, count(*) as rounds, count(distinct (series, session, game)) as maps
           from others group by all),
-peer_hits as (select p.agent, p.side, c.ability, floor(c.x / $cell)::int as cx, floor(c.y / $cell)::int as cy,
+peer_hits as (select p.agent, p.side, p.league, c.ability, floor(c.x / $cell)::int as cx, floor(c.y / $cell)::int as cy,
                      count(distinct ({key}, p.player)) as hits
               from others p join casts c using ({key}, player)
               where c.x is not null and c.kind = any($kinds)
               group by all)
 select u.*, c.name, c.rounds, c.maps, coalesce(h.hits, 0) as peer_hits,
        coalesce(p.rounds, 0) as peer_rounds, coalesce(p.maps, 0) as peer_maps
-from used u join chances c using (player, agent, side)
-left join peers p using (agent, side)
-left join peer_hits h using (agent, side, ability, cx, cy)
+from used u join chances c using (player, agent, side, league)
+left join peers p using (agent, side, league)
+left join peer_hits h using (agent, side, league, ability, cx, cy)
 where c.rounds >= $least
 """
 
@@ -147,14 +147,15 @@ def utility(con, filters, kinds=("placeable",), ability=None, least=10, size=250
     found = rows(con, UTILITY.format(where=where, key=ROUND_KEY, league=LEAGUE),
                  shared | {"team": filters.team, "map": filters.map, "cell": CELL, "least": least})
     findings = [Finding(
-        r["player"], r["name"], r["agent"], r["side"], r["ability"], r["x"], r["y"], aim_of(r), r["time"],
+        r["player"], r["name"], r["agent"], r["side"], r["league"], r["ability"], r["x"], r["y"], aim_of(r), r["time"],
         (r["cx"], r["cy"]), Habit(r["hits"], r["rounds"], r["maps"], r["peer_hits"] / max(r["peer_rounds"], 1)), r["kind"],
         {"hits": r["peer_hits"], "rounds": r["peer_rounds"], "maps": r["peer_maps"]}, r["peer_rounds"] >= least_peers,
     ) for r in found]
     findings.sort(key=lambda f: (f.compared, f.habit.edge, f.habit.rounds), reverse=True)
     heat = rows(con, HEAT.format(where=where, key=ROUND_KEY), shared | {"size": size})
     return {"sample": sample(con, filters), "findings": [f.as_dict() for f in findings[:limit]],
-            "uncompared": len({(f.player, f.agent, f.side) for f in findings if not f.compared}),
+            "uncompared": len({(f.player, f.agent, f.side, f.league) for f in findings if not f.compared}),
+            "leagues": sorted({f.league for f in findings}),
             "leastPeers": least_peers, "heat": heat, "heatSize": size}
 
 
@@ -216,14 +217,14 @@ def carry(con, filters, weapon):
                 params | {"weapon": weapon})[0]
 
 
-def evidence(con, filters, ability, cell):
+def evidence(con, filters, ability, cell, league=None):
     where, params = filters.where()
     return rows(con, f"""
         select series, session, game, round, any_value(began)::date::varchar as date, any_value(event) as event,
                (select any_value(t.name) from teams t where t.team = any_value(opponent)) as opponent,
                any_value(won) as won, round(min(c.t), 1) as time
         from player_rounds join casts c using ({ROUND_KEY}, player)
-        where {where} and c.ability = $ability
+        where {where} and c.ability = $ability and ($league is null or {LEAGUE} = $league)
           and floor(c.x / $cell)::int = $cx and floor(c.y / $cell)::int = $cy
         group by {ROUND_KEY} order by date desc, series, session, game, round""",
-                params | {"ability": ability, "cell": CELL, "cx": cell[0], "cy": cell[1]})
+                params | {"ability": ability, "league": league, "cell": CELL, "cx": cell[0], "cy": cell[1]})

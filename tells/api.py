@@ -1,4 +1,3 @@
-import json
 from functools import lru_cache
 from typing import Annotated, Literal
 
@@ -10,11 +9,13 @@ from tells import mirror, scout, sites
 from tells.abilities import KINDS
 from tells.config import ROOT
 from tells.maps import describe_map
+from tells.results import current
 from tells.store import connect
 
 app = FastAPI(title="Tells")
 SITE = ROOT / "web" / "dist"
 Side = Literal["attacker", "defender"]
+League = Literal["VCT", "Game Changers"]
 
 
 @lru_cache(maxsize=1)
@@ -54,11 +55,7 @@ def mirror_tables():
         try:
             return mirror.load(con)
         except duckdb.CatalogException as problem:
-            raise HTTPException(503, "The match database is out of date. Run python -m tells.store, then restart") from problem
-
-
-def saved(path):
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+            raise HTTPException(503, "The match database is out of date. Run python -m tells.extract and python -m tells.store, then restart") from problem
 
 
 def known_map(name):
@@ -101,7 +98,7 @@ def get_utility(con: Con, chosen: Chosen, kind: Annotated[list[str], Query()] = 
                 ability: str | None = None, least: Annotated[int, Query(ge=1, le=200)] = 10):
     if not set(kind) <= set(KINDS):
         raise HTTPException(422, "Unknown kind of utility")
-    return scout.utility(con, chosen, tuple(kind), ability, least)
+    return scout.utility(con, chosen, tuple(kind), ability, least) | {"test": current(con, "habits")}
 
 
 @app.get("/api/operator")
@@ -115,17 +112,17 @@ def get_operator(con: Con, chosen: Chosen, weapon: str = "Operator"):
 def get_sites(con: Con, chosen: Chosen):
     if chosen.map not in sites.SITES:
         raise HTTPException(404, "This map's sites aren't labelled yet")
-    return sites.site_reads(con, chosen, early_reads(chosen.map)) | {"test": saved(sites.RESULT_PATH)}
+    return sites.site_reads(con, chosen, early_reads(chosen.map)) | {"test": current(con, "sites")}
 
 
 @app.get("/api/mirror")
 def get_mirror(con: Con, chosen: Chosen):
-    return mirror.report(con, mirror_tables(), chosen) | {"test": saved(mirror.RESULT_PATH)}
+    return mirror.report(con, mirror_tables(), chosen) | {"test": current(con, "mirror")}
 
 
 @app.get("/api/evidence")
-def get_evidence(con: Con, chosen: Chosen, ability: str, cx: int, cy: int):
-    return scout.evidence(con, chosen, ability, (cx, cy))
+def get_evidence(con: Con, chosen: Chosen, ability: str, cx: int, cy: int, league: League | None = None):
+    return scout.evidence(con, chosen, ability, (cx, cy), league)
 
 
 if SITE.exists():

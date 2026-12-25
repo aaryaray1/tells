@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { apiUrl, useApi } from "./api";
-import type { EvidenceRow, Finding, MapShape, Utility } from "./api";
+import type { EvidenceRow, Finding, HabitTest, League, MapShape, Utility } from "./api";
 import { Board } from "./Board";
 import { capital, castTime, findingKey, percent, plural, sideName } from "./format";
 
@@ -31,7 +31,7 @@ export function HabitBar({ finding: f }: { finding: Finding }) {
 
 function Evidence({ finding: f, filters }: { finding: Finding; filters: Filters }) {
   const url = apiUrl("evidence", {
-    ...filters, side: f.side, player: f.player, agent: f.agent, ability: f.ability, cx: f.cell[0], cy: f.cell[1],
+    ...filters, side: f.side, player: f.player, agent: f.agent, league: f.league, ability: f.ability, cx: f.cell[0], cy: f.cell[1],
   });
   const { data, error } = useApi<EvidenceRow[]>(url);
   if (error) return <p className="note">The rounds didn't load. {error}. Pick the habit again to retry.</p>;
@@ -88,6 +88,31 @@ function HabitRow(props: { finding: Finding; rank: number; open: boolean; onSele
   );
 }
 
+function outcome(t: HabitTest) {
+  const range = `${percent(Math.abs(t.gain))} ${t.gain > 0 ? "lower" : "higher"}`;
+  const blend = t.low > 0 || t.high < 0
+    ? `the forecast's squared error was ${range} than repeating the player's past rate`
+    : "the forecast did no clearly better than repeating the player's past rate";
+  return t.league < t.blend ? `${blend}, but other players' rate alone was closer still` : blend;
+}
+
+function Checked({ test, leagues, kind }: { test: Utility["test"]; leagues: League[]; kind: string }) {
+  if (!test) return <p className="note">The check on later matches hasn't been run for this data yet, so treat these forecasts as untested.</p>;
+  const scores = Object.entries(test.kinds[kind] ?? {}) as [League, HabitTest][];
+  const missing = leagues.filter((l) => !scores.some(([tested]) => tested === l));
+  return (
+    <p className="note">
+      {missing.length > 0 && <strong>Not tested on {missing.join(" or ")} matches. </strong>}
+      {scores.map(([league, t]) => (
+        <span key={league}>
+          On later {league} matches, {outcome(t)}. That covers {plural(t.habits, "habit")} by {plural(t.players, "player")},
+          {" "}in {plural(t.rounds, "player round")} from {plural(t.series, "series", "series")}.{" "}
+        </span>
+      ))}
+    </p>
+  );
+}
+
 export function UtilityView({ filters, kinds, shape, kind, onKind }: {
   filters: Filters; kinds: string[]; shape: MapShape; kind: string; onKind: (kind: string) => void;
 }) {
@@ -129,7 +154,9 @@ export function UtilityView({ filters, kinds, shape, kind, onKind }: {
             <p className="note">
               {data.sample.rounds === 0
                 ? "No rounds match these filters. Remove one to widen the search."
-                : `Nothing here stands out from other teams in ${plural(data.sample.rounds, "round")}. Try another kind of utility.`}
+                : data.findings.length > 0 && data.findings.every((f) => f.edge === null)
+                  ? `These ${plural(data.sample.rounds, "round")} can't be compared with other teams.`
+                  : `Nothing here stands out from other teams in ${plural(data.sample.rounds, "round")}. Try another kind of utility.`}
             </p>
           )}
           {data && data.uncompared > 0 && (
@@ -138,6 +165,7 @@ export function UtilityView({ filters, kinds, shape, kind, onKind }: {
               than {data.leastPeers} rounds on that agent and side here, too few to compare with.
             </p>
           )}
+          {data && tells.length > 0 && <Checked test={data.test} leagues={data.leagues} kind={kind} />}
           <ol className="habits">
             {shown.map((f, i) => {
               const key = findingKey(f);

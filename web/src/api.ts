@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 export type Side = "attacker" | "defender";
+export type League = "VCT" | "Game Changers";
 export type Sample = { rounds: number; maps: number; first: string | null; last: string | null };
 export type Cell = { cx: number; cy: number; rounds: number };
 export type Choice = { id: string; name: string; rounds: number };
@@ -21,6 +22,7 @@ export type Finding = {
   name: string;
   agent: string;
   side: Side;
+  league: League;
   ability: string;
   abilityName: string;
   kind: string;
@@ -43,7 +45,22 @@ export type Finding = {
 
 export type Uncompared = Omit<Finding, "others" | "expected" | "edge"> & { others: null; expected: null; edge: null };
 
+export type HabitTest = {
+  habits: number;
+  players: number;
+  rounds: number;
+  series: number;
+  raw: number;
+  league: number;
+  blend: number;
+  gain: number;
+  low: number;
+  high: number;
+};
+
 export type Utility = {
+  leagues: League[];
+  test: { cutoff: string; kinds: Record<string, Partial<Record<League, HabitTest>>> } | null;
   sample: Sample;
   findings: (Finding | Uncompared)[];
   uncompared: number;
@@ -89,12 +106,10 @@ export type SiteReads = {
   } | null;
 };
 
-export type Counts = { hits: number; chances: number; rounds: number; maps: number; rate: number | null };
-export type Brief = Counts & { peers: number | null; others: Counts };
+export type Counts = { hits: number; chances: number; rounds: number; maps: number; series: number; rate: number | null };
+export type Brief = Counts & { matched: Counts; peers: number | null; others: Counts };
 
 export type Comparison = Brief & {
-  matched: number;
-  matchedRate: number | null;
   low: number | null;
   high: number | null;
   verdict: "worse" | "better" | "level" | "thin";
@@ -111,6 +126,8 @@ export type MirrorMetric = {
 
 export type MirrorTest = {
   leagues?: string[];
+  earlier: Counts;
+  later: Counts;
   teams: number;
   correlation: number;
   low: number;

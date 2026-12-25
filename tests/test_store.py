@@ -13,7 +13,7 @@ def inputs(tmp_path_factory):
     def create(root, missing_agent=False):
         tables = root / "tables"
         data = root / "data"
-        rows = {name: [] for name in ("games", "rounds", "players", "casts", "positions", "kills")}
+        rows = {name: [] for name in ("games", "rounds", "players", "casts", "positions", "kills", "revives")}
         characters = [
             ("agent-a1", "Maple"), ("agent-a2", "Birch"), ("agent-a3", "Cedar"),
             ("agent-a4", "Aspen"), ("agent-a5", "Elm"), ("agent-b1", "Pine"),
@@ -44,6 +44,7 @@ def inputs(tmp_path_factory):
                     rows["casts"].append({**round_key, "player": "player-0", "ability": ability,
                                           "t": 5.0, "x": 1, "y": 2, "vx": 3, "vy": 4})
                 rows["kills"].append({**round_key, "valid": valid, "killer": "player-0", "victim": "player-5"})
+                rows["revives"].append({**round_key, "valid": valid, "player": "player-5", "t": 40.0})
 
         with duckdb.connect() as con:
             for name, records in rows.items():

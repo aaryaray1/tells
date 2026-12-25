@@ -117,6 +117,19 @@ def test_others_excludes_own_team_and_other_agents_sides_and_maps(db):
     assert finding["expected"] == pytest.approx((1 + 12 * (2 / 3)) / 13)
 
 
+def test_a_team_in_two_leagues_is_compared_within_each(db):
+    gc = {"event": "Game Changers NA", "series": "gc"}
+    add_cast(db, add_round(db, 1))
+    add_cast(db, add_round(db, 1, **gc))
+    add_cast(db, add_round(db, 2, player="peer", team="B", **gc))
+    result = utility(db, Filters("A", "Map"), least=1, least_peers=1)
+    found = {f["league"]: (f["rounds"], f["others"]) for f in result["findings"]}
+    assert found == {"VCT": (1, None), "Game Changers": (1, 1)}
+    assert (result["leagues"], result["uncompared"]) == (["Game Changers", "VCT"], 1)
+    rows = evidence(db, Filters("A", "Map"), "trapwire", (0, 0), "VCT")
+    assert [r["series"] for r in rows] == ["series"]
+
+
 def test_too_few_peers_give_no_forecast(db):
     add_cast(db, add_round(db, 1))
     add_cast(db, add_round(db, 2, player="peer", team="B"))

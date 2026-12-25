@@ -12,7 +12,7 @@ from tells.config import CACHE_DIR, DATA_DIR, ROOT
 from tells.feed import read_lines, seconds
 from tells.replay import replays
 
-TABLES = ("games", "rounds", "players", "positions", "kills", "casts", "items", "checks", "dropped")
+TABLES = ("games", "rounds", "players", "positions", "kills", "revives", "casts", "items", "checks", "dropped")
 SOURCES = ("feed.py", "replay.py", "extract.py")
 
 
@@ -94,6 +94,7 @@ def round_rows(r, matched):
                     for p in r.players],
         "positions": timed(r.positions),
         "kills": timed(r.kills),
+        "revives": timed(r.revives),
         "casts": casts,
         "items": timed(r.items),
     }

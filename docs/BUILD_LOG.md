@@ -77,6 +77,9 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 - Mirror first compared teams across leagues. Claude caught it while checking whether a finding was real, and peers now come from the same league.
 - Codex then found 18 problems. The main ones: abilities held in twos counted as single, casts without a position were lost, one peer was enough for a verdict, and the habit backtest could see a later map of a series that spans the cutoff.
 - Test panels now name the leagues their matches come from.
+- One of Claude's fixes for that review made the site test crash, and Claude first compared its old results with themselves. A missing league on a screenshot gave it away, and a test now runs the whole thing.
+- Codex's next review found 15 more. The main ones: the habit test scored a different set of forecasts from the ones on screen, a revived player's ability could count as lost, and Mirror treated two teams in one match as unrelated.
+- Saved test results now carry the data and code they came from. A screen says it is untested when they don't match.
 
 **Handoffs**
 - Junie, task 04, first run stopped after opening its files, cause unknown. The second run delivered 21 tests, 4 written to fail.

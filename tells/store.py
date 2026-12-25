@@ -1,11 +1,15 @@
+import hashlib
+
 import duckdb
 import pandas as pd
 
 from tells.abilities import CATALOGUE
-from tells.config import CACHE_DIR, DATA_DIR
+from tells.config import CACHE_DIR, DATA_DIR, ROOT
 
 DB_PATH = CACHE_DIR / "tells.duckdb"
 SOURCE_TABLES = ("games", "rounds", "players", "positions", "kills", "casts")
+BUILT_BY = ("store.py", "abilities.py")
+LEAGUE = "case when event like 'Game Changers%' then 'Game Changers' else 'VCT' end"
 
 SCHEMA = """
 create table matches as
@@ -47,6 +51,10 @@ from raw_positions p join round_info using (series, session, game, round);
 create table kills as
 select k.* exclude (valid) from raw_kills k join round_info using (series, session, game, round);
 
+create table revives as
+select v.series, v.session, v.game, v.round, v.player, v.t
+from raw_revives v join round_info using (series, session, game, round);
+
 create table charges as
 select p.series, p.session, p.game, p.round, p.player,
        unnest(regexp_extract_all(p.charges, $$["']([^"{}:,]+)["']: \\d+$$, 1)) as ability,
@@ -65,10 +73,25 @@ def connect(read_only=True):
     return duckdb.connect(str(DB_PATH), read_only=read_only)
 
 
+def generation(tables_dir):
+    """Changes whenever the extracted matches or the code that builds the tables change."""
+    digest = hashlib.sha256()
+    for name in BUILT_BY:
+        digest.update((ROOT / "tells" / name).read_bytes())
+    for done in sorted(tables_dir.glob("*.done")):
+        digest.update(f"{done.stem}:{done.read_text()}".encode())
+    return digest.hexdigest()
+
+
 def build(con, tables_dir, data_dir):
     for name in SOURCE_TABLES:
         files = quoted(tables_dir / name / "*.parquet")
         con.execute(f"create view raw_{name} as select * from read_parquet({files}, union_by_name=true)")
+    if any((tables_dir / "revives").glob("*.parquet")):
+        files = quoted(tables_dir / "revives" / "*.parquet")
+        con.execute(f"create view raw_revives as select * from read_parquet({files}, union_by_name=true)")
+    else:
+        con.execute("create view raw_revives as select *, null::varchar as player, null::double as t from raw_rounds where false")
     for name in ("games", "teams", "characters"):
         source = quoted(data_dir / "meta" / f"{name}.csv")
         con.execute(f"create view meta_{name} as select * from read_csv({source}, all_varchar=true)"
@@ -79,6 +102,7 @@ def build(con, tables_dir, data_dir):
     con.register("abilities", kinds)
     con.execute(SCHEMA)
     con.unregister("abilities")
+    con.execute("create table build_info as select ? as generation", [generation(tables_dir)])
 
 
 def main():
@@ -86,7 +110,7 @@ def main():
     fresh.unlink(missing_ok=True)
     with duckdb.connect(str(fresh)) as con:
         build(con, CACHE_DIR / "tables", DATA_DIR)
-        for name in ("matches", "round_info", "player_rounds", "casts", "positions", "kills", "charges"):
+        for name in ("matches", "round_info", "player_rounds", "casts", "positions", "kills", "revives", "charges"):
             print(name, con.execute(f"select count(*) from {name}").fetchall()[0][0])
     fresh.replace(DB_PATH)
 

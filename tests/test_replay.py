@@ -136,12 +136,25 @@ def seen_at(feed, x):
     return [round(p["at"] - r.live) for p in r.positions if p["player"] == "B0" and p["x"] == x]
 
 
-@pytest.mark.parametrize(("target", "x"), [({"id": "B0"}, 7), ({"id": "B0", "state": {"game": {"position": {"x": 9, "y": 0}}}}, 9)])
+@pytest.mark.parametrize(("target", "x"), [({"id": "B0"}, 3), ({"id": "B0", "state": {"game": {"position": {"x": 9, "y": 0}}}}, 9)])
 def test_revived_player_is_recorded_when_revived(feed, target, x):
     feed.move(32, "B0", 7)
     feed.kill(33)
     feed.send(35, "player-revived-player", {"id": "B1"}, target)
     assert seen_at(feed, x)[-1] == 5
+
+
+def test_a_revive_without_a_position_survives_an_undo(feed):
+    feed.move(32, "B0", 7)
+    feed.kill(33)
+    feed.send(35, "player-revived-player", {"id": "B1"}, {"id": "B0"})
+    feed.send(36, "player-!revived-player", {"id": "B1"}, {"id": "B0"})
+    assert (seen_at(feed, 3), feed.replay.round.revives) == ([], [])
+    feed.send(37, "player-revived-player", {"id": "B1"}, {"id": "B0"})
+    assert seen_at(feed, 3) == [7]
+    feed.win(40)
+    revives = round_rows(feed.replay.round, {})["revives"]
+    assert [(r["player"], round(r["t"])) for r in revives] == [("B0", 7)]
 
 
 def test_undone_revive_and_kill_leave_no_stale_position(feed):

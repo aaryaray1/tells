@@ -23,4 +23,4 @@ export function dates(sample: Sample) {
   return sample.first && sample.last ? `${show(sample.first)} to ${show(sample.last)}` : "";
 }
 
-export const findingKey = (f: Finding) => [f.player, f.agent, f.side, f.ability, ...f.cell].join("|");
+export const findingKey = (f: Finding) => [f.player, f.league, f.agent, f.side, f.ability, ...f.cell].join("|");

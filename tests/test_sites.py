@@ -54,14 +54,6 @@ def test_split_drops_series_that_span_the_cutoff():
     assert (list(train.series), list(test.series)) == (["old"], ["new"])
 
 
-def test_save_replaces_the_report_and_leaves_no_partial_file(tmp_path):
-    path = tmp_path / "report.json"
-    sites.save({"a": 1}, path)
-    sites.save({"a": 2}, path)
-    assert path.read_text(encoding="utf-8").replace("\n", "").replace(" ", "") == '{"a":2}'
-    assert list(tmp_path.iterdir()) == [path]
-
-
 def test_squared_error_is_zero_only_when_certain_and_right():
     assert sites.squared_error({"A": 1, "B": 0}, "A") == 0
     assert sites.squared_error({"A": 1, "B": 0}, "B") == 2

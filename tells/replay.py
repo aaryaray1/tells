@@ -27,6 +27,7 @@ class Round:
     players: list = field(default_factory=list)
     positions: list = field(default_factory=list)
     kills: list = field(default_factory=list)
+    revives: list = field(default_factory=list)
     casts: list = field(default_factory=list)
     items: list = field(default_factory=list)
     dead: set = field(default_factory=set)
@@ -157,7 +158,7 @@ class Replay:
         r = self.round
         if not r or r.barrier is None:
             return
-        for name in ("kills", "casts", "items"):
+        for name in ("kills", "revives", "casts", "items"):
             setattr(r, name, [row for row in getattr(r, name) if row["at"] < r.barrier])
         r.undone.append((r.barrier, now))
         r.positions, r.players, r.dead, r.last_xy = [], [], set(), {}
@@ -195,16 +196,23 @@ class Replay:
         if self.round:
             who = event["target"]["id"]
             self.round.dead.discard(who)
+            self.round.revives.append({"at": now, "player": who})
             spot = xy((event["target"].get("state") or {}).get("game"))
             if spot[0] is None:
-                spot = self.round.last_xy.get(who, spot)
+                spot = self._last_spot(who)
             if spot[0] is not None and self.round.live is not None:
                 self.round.last_xy[who] = spot
                 self.round.positions.append({"at": now, "player": who, "x": spot[0], "y": spot[1]})
 
+    def _last_spot(self, who):
+        died = next(((k["vx"], k["vy"]) for k in reversed(self.round.kills) if k["victim"] == who), (None, None))
+        seen = ((p["x"], p["y"]) for p in reversed(self.round.positions) if p["player"] == who)
+        return died if died[0] is not None else next(seen, died)
+
     def _undo_revive(self, event, now):
         if self.round:
             who = event["target"]["id"]
+            drop_last(self.round.revives, player=who)
             self.round.dead.add(who)
             self.round.last_xy.pop(who, None)
             died = max((k["at"] for k in self.round.kills if k["victim"] == who), default=now)

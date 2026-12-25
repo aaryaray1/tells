@@ -15,10 +15,12 @@ def database(event="VCT"):
     con.execute(f"""create table player_rounds({KEY}, player varchar, name varchar, team varchar, map varchar, side varchar,
                     agent varchar, patch varchar, composition varchar, began timestamptz, event varchar)""")
     con.execute(f"create table casts({KEY}, player varchar, ability varchar, t double)")
+    con.execute(f"create table revives({KEY}, player varchar, t double)")
     con.execute(f"create table charges({KEY}, player varchar, ability varchar, held int)")
     for player, team in (*((p, "us") for p in US), *((p, "them") for p in THEM)):
         con.execute("insert into player_rounds values ('s',1,'1',1,?,?,?,'m',?,'a','1','a','2026-01-01',?)",
                     (player, player, team, "attacker" if team == "us" else "defender", event))
+    con.execute("create view round_info as select distinct series, session, game, round, map, began, event from player_rounds")
     return con
 
 
@@ -51,8 +53,8 @@ def test_early_means_before_twenty_seconds():
     assert (table.bad["u1"], table.bad["u2"]) == (1, 0)
 
 
-@pytest.mark.parametrize(("thrown", "unused"), [(None, True), (-3, True), (10, False), (31, True)])
-def test_unused_means_held_at_the_barrier_and_not_cast_before_death(thrown, unused):
+@pytest.mark.parametrize(("thrown", "unused"), [(None, True), (-3, True), (10, False), (31, False)])
+def test_unused_means_held_at_the_barrier_and_never_cast(thrown, unused):
     con = database()
     kill(con, 30, "t1", "u1")
     con.execute("insert into charges values ('s',1,'1',1,'u1','paranoia',1), ('s',1,'1',1,'u1','updraft',0),"
@@ -81,6 +83,16 @@ def test_a_revived_player_loses_an_ability_once():
     assert list(mirror.load(con)["unused"].bad) == [0]
 
 
+def test_a_player_revived_after_the_last_death_lost_nothing_at_death():
+    con = database()
+    kill(con, 10, "t1", "u1")
+    con.execute("insert into charges values ('s',1,'1',1,'u1','paranoia',1)")
+    con.execute("insert into revives values ('s',1,'1',1,'u1',15)")
+    assert mirror.load(con)["unused"].empty
+    kill(con, 30, "t1", "u1")
+    assert list(mirror.load(con)["unused"].bad) == [1]
+
+
 def test_any_death_can_be_early_but_only_enemy_kills_can_be_traded():
     con = database()
     kill(con, 12, "u2", "u1", "teamkill")
@@ -89,11 +101,15 @@ def test_any_death_can_be_early_but_only_enemy_kills_can_be_traded():
     assert (len(tables["early"]), len(tables["untraded"])) == (2, 0)
 
 
+ANY = {"least": 1, "matches": 1}
+
+
 def frame(*groups):
-    rows = [{"team": team, "group": team if team == "alone" else "g", "league": "VCT", "round": i, "series": series, "session": 1, "game": "1", "bad": float(i < bad),
-             "began": pd.Timestamp(day, tz="UTC")}
+    rows = [{"team": team, "group": team if team == "alone" else "g", "league": "VCT", "round": i, "series": series,
+             "session": 1, "game": "1", "bad": float(i < bad), "series_began": pd.Timestamp(day, tz="UTC"),
+             "series_ended": pd.Timestamp(day, tz="UTC")}
             for team, series, day, bad, n in groups for i in range(n)]
-    return mirror.prepare(pd.DataFrame(rows))
+    return mirror.prepare(pd.DataFrame(rows), **ANY)
 
 
 def peers(bad, series=10):
@@ -149,7 +165,30 @@ def test_disagreeing_peers_widen_the_interval():
 
 def test_deaths_nobody_else_can_match_still_count():
     result = verdict_of(("alone", "a", "2026-01-01", 2, 2), team="alone")
-    assert (result["hits"], result["chances"], result["matched"], result["peers"]) == (2, 2, 0, None)
+    assert (result["hits"], result["chances"], result["matched"]["chances"], result["peers"]) == (2, 2, 0, None)
+
+
+def test_a_thin_peer_group_is_left_out():
+    groups = [("them", f"z{i}", "2026-01-01", 1, 4) for i in range(5)]
+    table = frame(("us", "a", "2026-01-01", 1, 4), *groups).drop(columns="peers")
+    assert mirror.prepare(table, least=20, matches=5).query("team == 'us'").peers.notna().all()
+    assert mirror.prepare(table, least=21, matches=5).query("team == 'us'").peers.isna().all()
+    assert mirror.prepare(table, least=20, matches=6).query("team == 'us'").peers.isna().all()
+    shared = frame(("us", "a", "2026-01-01", 1, 4), ("us", "b", "2026-01-01", 1, 4), ("them", "a", "2026-01-01", 1, 20))
+    assert mirror.prepare(shared.drop(columns="peers"), least=1, matches=2).query("team == 'us'").peers.isna().all()
+
+
+def test_a_shared_series_gets_one_weight_on_both_sides():
+    swings = list(zip("abcde", (0, 5, 10, 15, 20), strict=True))
+    groups = [(team, s, "2026-01-01", bad + (2 if team == "us" else 0), 40) for s, bad in swings for team in ("us", "them")]
+    result = verdict_of(*groups)
+    assert (result["low"], result["high"]) == pytest.approx((0.05, 0.05))
+
+
+def test_breakdowns_compare_only_matched_chances():
+    table = frame(("alone", "a", "2026-01-01", 20, 20), ("us", "b", "2026-01-01", 2, 10), *peers(10)).replace({"team": {"alone": "us"}})
+    result = mirror.brief(table, table[table.team == "us"])
+    assert (result["rate"], result["matched"]["rate"], result["peers"]) == pytest.approx((22 / 30, 0.2, 0.5))
 
 
 def test_few_series_never_earn_a_verdict():
@@ -165,13 +204,22 @@ def test_persistence_keeps_the_two_halves_apart():
     for i in range(10):
         groups += [(f"t{i}", f"a{i}", "2026-01-01", i, 10), (f"t{i}", f"b{i}", "2026-03-01", i, 10)]
     cut = pd.Timestamp("2026-02-01", tz="UTC")
-    same = mirror.persistence(frame(*groups), cut, least=10)
+    same = mirror.persistence(frame(*groups), cut, least=10, matches=1)
     assert (same["teams"], round(same["correlation"], 6), same["leagues"]) == (10, 1, ["VCT"])
+    assert (same["earlier"]["series"], same["later"]["chances"]) == (10, 100)
     level = [(t, s, day, 5, n) for t, s, day, _, n in groups]
-    assert mirror.persistence(frame(*level), cut, least=10) is None
+    assert mirror.persistence(frame(*level), cut, least=10, matches=1) is None
     flipped = [(t, s, day, 9 - bad if day > "2026-02" else bad, n) for t, s, day, bad, n in groups]
-    assert mirror.persistence(frame(*flipped), cut, least=10)["correlation"] == pytest.approx(-1)
-    assert mirror.persistence(frame(*groups[:6]), cut, least=10) is None
+    assert mirror.persistence(frame(*flipped), cut, least=10, matches=1)["correlation"] == pytest.approx(-1)
+    assert mirror.persistence(frame(*groups[:6]), cut, least=10, matches=1) is None
+
+
+def test_series_dates_come_from_every_round_not_only_deaths():
+    con = database()
+    con.execute("insert into player_rounds select * replace ('2' as game, timestamptz '2026-01-02' as began) from player_rounds")
+    con.execute("insert into kills values ('s',1,'2',1,5,'kill','t1','u1',10,10)")
+    row = mirror.load(con)["early"].iloc[0]
+    assert (row.series_ended - row.series_began).days == 1
 
 
 def test_report_respects_filters_but_compares_across_maps():
