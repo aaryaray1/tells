@@ -131,6 +131,18 @@ def test_positions_skip_repeats_dead_players_and_finished_rounds(feed):
     assert len(feed.replay.round.positions) == 11
 
 
+def test_revived_player_is_recorded_again_on_the_same_spot(feed):
+    feed.move(32, "B0", 7)
+    feed.kill(33)
+    feed.move(34, "B0", 7)
+    feed.send(35, "player-revived-player", {"id": "B1"}, {"id": "B0"})
+    feed.move(36, "B0", 7)
+    r = feed.replay.round
+    assert [p["at"] - r.live for p in r.positions if p["player"] == "B0" and p["x"] == 7] == [2, 6]
+    feed.send(37, "player-!revived-player", {"id": "B1"}, {"id": "B0"})
+    assert [p["at"] - r.live for p in r.positions if p["player"] == "B0" and p["x"] == 7] == [2]
+
+
 def test_round_without_a_winner_is_not_usable(feed):
     assert not usable(feed.replay.round)
     assert problem(feed.replay.round) == "no winner"

@@ -194,10 +194,14 @@ class Replay:
     def _revive(self, event, now):
         if self.round:
             self.round.dead.discard(event["target"]["id"])
+            self.round.last_xy.pop(event["target"]["id"], None)
 
     def _undo_revive(self, event, now):
         if self.round:
-            self.round.dead.add(event["target"]["id"])
+            who = event["target"]["id"]
+            self.round.dead.add(who)
+            died = max((k["at"] for k in self.round.kills if k["victim"] == who), default=now)
+            self.round.positions = [p for p in self.round.positions if p["player"] != who or p["at"] <= died]
 
     def _cast(self, event, now):
         if self.round:

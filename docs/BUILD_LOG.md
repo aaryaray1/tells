@@ -61,12 +61,13 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 
 **Built**
 - Site reads: where attackers stand 10 seconds in, and which site they go on to plant. In `tells/sites.py`, replacing the prototype.
-- Sites are labelled from public callout positions (valorant-api.com). No plant was close to a tie between two sites.
+- Sites are labelled from public callout positions (valorant-api.com).
 - The test compares simple baselines, a forecast from where most attackers stand, the same forecast mixed with the team's own record, and a model. Results stay in `.cache/site_test.json`, made by `python -m tells.sites`.
 
 **Went wrong**
 - The first version counted attackers who had already died by the 10 second mark, and could place a cast using a position seen after it.
 - It also counted only plants with a known site as plants. All three were Claude's, and Codex caught them.
+- The first fix still missed players revived on the spot where they died, because positions are only written when they change. Codex caught that too.
 
 **Handoffs**
 - Junie, task 04, first run stopped after opening its files, cause unknown. The second run delivered 21 tests, 4 written to fail.
