@@ -1,10 +1,11 @@
 import contourpy
 import numpy as np
-from scipy.ndimage import binary_closing, gaussian_filter
+from scipy.ndimage import binary_closing, gaussian_filter, label
 
 CELL = 75
 MARGIN = 600
 MIN_VISITS = 3
+MIN_ISLAND = 40
 
 QUERY = """
 select floor((x - $left) / $cell)::int as cx, floor((y - $top) / $cell)::int as cy, count(*) as n
@@ -31,6 +32,8 @@ def visits(con, name, frame):
 
 def outline(grid, left=0.0, top=0.0):
     walked = binary_closing(np.pad(grid >= MIN_VISITS, 3), iterations=2)
+    islands, _ = label(walked, structure=np.ones((3, 3)))
+    walked &= np.bincount(islands.ravel())[islands] >= MIN_ISLAND
     smooth = gaussian_filter(walked.astype(float), 0.8)
     rings = []
     for line in contourpy.contour_generator(z=smooth).lines(0.45):

@@ -10,6 +10,7 @@ type Props = {
   findings?: Finding[];
   selected?: string | null;
   onSelect?: (key: string) => void;
+  sites?: Record<string, [number, number]>;
 };
 
 function boundsOf(path: string) {
@@ -21,7 +22,7 @@ function boundsOf(path: string) {
   return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
 }
 
-export function Board({ shape, heat, heatSize, heatLabel, findings = [], selected, onSelect }: Props) {
+export function Board({ shape, heat, heatSize, heatLabel, findings = [], selected, onSelect, sites = {} }: Props) {
   const box = useMemo(() => boundsOf(shape.path), [shape.path]);
   const unit = Math.max(box.width, box.height) / 100;
   const pad = unit * 3;
@@ -55,6 +56,9 @@ export function Board({ shape, heat, heatSize, heatLabel, findings = [], selecte
             </rect>
           ))}
         </g>
+        {Object.entries(sites).map(([name, [x, y]]) => (
+          <text key={name} x={x} y={y} className="site-name" strokeWidth={unit} fontSize={unit * 7}>{name}</text>
+        ))}
         {front.map(({ finding: f, rank, key }) => (
           <g
             key={key}

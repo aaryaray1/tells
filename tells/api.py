@@ -1,10 +1,11 @@
+import json
 from functools import lru_cache
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 
-from tells import scout
+from tells import scout, sites
 from tells.abilities import KINDS
 from tells.config import ROOT
 from tells.maps import describe_map
@@ -38,6 +39,17 @@ def all_options():
 def drawn_map(name):
     with database().cursor() as con:
         return describe_map(con, name)
+
+
+@lru_cache(maxsize=16)
+def early_reads(name):
+    with database().cursor() as con:
+        return sites.early_reads(con, name)
+
+
+@lru_cache(maxsize=1)
+def site_test():
+    return json.loads(sites.RESULT_PATH.read_text(encoding="utf-8")) if sites.RESULT_PATH.exists() else None
 
 
 def known_map(name):
@@ -88,6 +100,13 @@ def get_operator(con: Con, chosen: Chosen, weapon: str = "Operator"):
     if weapon not in scout.WEAPONS:
         raise HTTPException(422, "Unknown weapon")
     return scout.operator(con, chosen, weapon)
+
+
+@app.get("/api/sites")
+def get_sites(con: Con, chosen: Chosen):
+    if chosen.map not in sites.SITES:
+        raise HTTPException(404, "This map's sites aren't labelled yet")
+    return sites.site_reads(con, chosen, early_reads(chosen.map)) | {"test": site_test()}
 
 
 @app.get("/api/evidence")

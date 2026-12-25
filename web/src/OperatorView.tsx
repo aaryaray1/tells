@@ -80,8 +80,8 @@ export function OperatorView({ filters, weapons, shape, weapon, onWeapon }: {
           )}
           {carry && carry.held > 0 && (
             <p className="lead">
-              The team has one in {carry.held} of {carry.rounds} rounds ({percent(carry.held / carry.rounds)}). It moves between
-              players in {carry.shared_games} of the {plural(carry.games, "map")} where it appears.
+              The team has one in {carry.held} of {carry.rounds} rounds ({percent(carry.held / carry.rounds)}). More than one player holds
+              it in {carry.shared_games} of the {plural(carry.games, "map")} where it appears.
             </p>
           )}
           <ol className="holders">

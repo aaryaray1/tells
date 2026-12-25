@@ -55,3 +55,22 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 
 **In my words**
 
+## 2026-12-25
+
+**Tools:** Claude Code built the site reads screen. Junie CLI 26.12.2 tested the scouting engine and maps (task 04).
+
+**Built**
+- Site reads: where attackers stand 10 seconds in, and which site they go on to plant. In `tells/sites.py`, replacing the prototype.
+- Sites are labelled from public callout positions (valorant-api.com). Every plant is at least 2,200 units closer to one site than to any other.
+
+**Measured** (8,373 planted rounds in 251 later series, cutoff 2026-02-26, plants at 15s or later)
+- Named the right site: map's most common site 48.3%, team's favourite site 47.0%, nearest site 56.4%, forecast from the 10s lean 62.8%, model on all positions and casts 66.1%.
+- Mixing in the team's own record gave 62.3%, 0.5 points worse than leaving it out (95% interval 0.04 to 1.0, resampling series). So the screen shows a team's record as history and not as a forecast.
+
+**Handoffs**
+- Junie, task 04, first run stopped after opening its files, cause unknown. The second run delivered 21 tests, 4 written to fail.
+- Fixed 3: two teammates starting a round with the same weapon counted as one holder, the evidence list stopped at 60 rounds, small stray islands stayed on the map.
+- Rejected 1: holes about 2 m wide get filled. Positions arrive about every 1.6 seconds, so the outline needs that smoothing.
+
+**In my words**
+

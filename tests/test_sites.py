@@ -1,0 +1,120 @@
+import duckdb
+import numpy as np
+import pandas as pd
+import pytest
+
+from tells import sites
+from tells.scout import Filters
+
+CENTRES = {"A": (0, 0), "B": (1000, 0)}
+
+
+def spots_of(xs, number=1):
+    return pd.DataFrame([{"series": "s", "session": 1, "game": "1", "round": number, "player": str(i), "x": x, "y": 0}
+                         for i, x in enumerate(xs)])
+
+
+def no_casts():
+    return spots_of([0]).iloc[:0]
+
+
+def test_lean_follows_most_attackers():
+    row = sites.early_shape(spots_of([0, 100, 200, 900, 1000]), no_casts(), CENTRES).iloc[0]
+    assert (row.lean, row.lean_count, row.near_B, row.casts_A) == ("A", 3, 2, 0)
+
+
+def test_tied_lean_goes_to_the_closer_group():
+    row = sites.early_shape(spots_of([400, 1000]), no_casts(), CENTRES).iloc[0]
+    assert row.lean == "B"
+
+
+def rounds_of(*groups):
+    return pd.DataFrame([{"team": t, "lean": lean, "site": s} for t, lean, s, n in groups for _ in range(n)])
+
+
+def test_share_table_separates_the_team_from_everyone_else():
+    table = sites.share_table(rounds_of(("x", "A", "A", 3), ("x", "A", "B", 1), ("y", "A", "B", 4), ("x", "B", "B", 9)),
+                              ["A", "B"], "x", "A")
+    assert (table["rounds"], table["othersRounds"]) == (4, 4)
+    assert [(s["hits"], s["others"]) for s in table["sites"]] == [(3, 0), (1, 1)]
+    assert table["sites"][0]["expected"] == pytest.approx(3 / 16)
+
+
+def test_share_table_without_peers_is_even():
+    table = sites.share_table(rounds_of(("x", "A", "A", 1)), ["A", "B"], "x", "A")
+    assert [s["others"] for s in table["sites"]] == [0.5, 0.5]
+
+
+def test_squared_error_is_zero_only_when_certain_and_right():
+    assert sites.squared_error({"A": 1, "B": 0}, "A") == 0
+    assert sites.squared_error({"A": 1, "B": 0}, "B") == 2
+
+
+def test_gain_interval_weights_rounds_not_series():
+    right = pd.DataFrame({"a": [True, True, True, False], "b": [False, False, False, False]})
+    result = sites.gain_interval(right, ["s", "s", "s", "t"], "a", "b", draws=200)
+    assert result["gain"] == 0.75
+    assert (result["low"], result["high"]) == (0, 1)
+
+
+def test_heat_counts_a_round_once_per_cell():
+    spots = pd.concat([spots_of([10, 20, 900]), spots_of([30], 2)], ignore_index=True).assign(site="A")
+    cells = {(c["cx"], c["cy"]): c["rounds"] for c in sites.heat_cells(spots, ["A", "B"], 250)["A"]}
+    assert cells == {(0, 0): 2, (3, 0): 1}
+
+
+def database():
+    con = duckdb.connect()
+    con.execute("""create table round_info(series varchar, session bigint, game varchar, round bigint, map varchar,
+                   attack varchar, began timestamptz, plant_t double, plant_x double, plant_y double)""")
+    con.execute("""create table player_rounds(series varchar, session bigint, game varchar, round bigint, player varchar,
+                   team varchar, side varchar, map varchar, agent varchar, patch varchar, composition varchar,
+                   began timestamptz)""")
+    con.execute("""create table positions(series varchar, session bigint, game varchar, round bigint, player varchar,
+                   t double, x double, y double)""")
+    con.execute("""create table casts(series varchar, session bigint, game varchar, round bigint, player varchar,
+                   t double, x double, y double)""")
+    ax, ay = sites.SITES["ascent"]["A"]
+    bx, by = sites.SITES["ascent"]["B"]
+    for number, (team, plant_t, px, py) in enumerate(
+        [("x", 30, ax, ay), ("x", 14, ax, ay), ("x", None, None, None), ("y", 40, bx, by)], start=1
+    ):
+        key = ("s", 1, "1", number)
+        con.execute("insert into round_info values (?,?,?,?,'ascent',?,'2026-01-01',?,?,?)", (*key, team, plant_t, px, py))
+        for player, side, squad in ((f"{team}1", "attacker", team), ("d1", "defender", "d")):
+            con.execute("insert into player_rounds values (?,?,?,?,?,?,?,'ascent','sova','1','sova','2026-01-01')",
+                        (*key, player, squad, side))
+        con.execute("insert into positions values (?,?,?,?,?,9,?,?), (?,?,?,?,?,11,?,?), (?,?,?,?,'d1',5,?,?)",
+                    (*key, f"{team}1", ax, ay, *key, f"{team}1", bx, by, *key, bx, by))
+    return con
+
+
+def test_early_reads_ignore_defenders_late_moves_and_early_plants():
+    rounds, spots = sites.early_reads(database(), "ascent")
+    assert sorted(rounds["round"]) == [1, 4]
+    assert set(rounds.lean) == {"A"}
+    assert dict(zip(rounds["round"], rounds.site, strict=True)) == {1: "A", 4: "B"}
+    assert not (spots.player == "d1").any()
+
+
+def test_site_reads_report_every_attack_round_and_respect_filters():
+    con = database()
+    early = sites.early_reads(con, "ascent")
+    reads = sites.site_reads(con, Filters("x", "ascent"), early)
+    assert (reads["sample"]["rounds"], reads["planted"]) == (3, 1)
+    assert reads["leans"][0]["othersRounds"] == 1
+    assert len(reads["heat"]["A"]) == 1
+    empty = sites.site_reads(con, Filters("x", "ascent", patch="9"), early)
+    assert (empty["sample"]["rounds"], empty["planted"]) == (0, 0)
+
+
+def test_forecast_never_reads_the_later_sites():
+    rng = np.random.default_rng(0)
+    frame = pd.DataFrame({"team": rng.choice(["x", "y"], 80), "lean": rng.choice(["A", "B"], 80)})
+    frame["site"] = frame.lean
+    frame["mean_A"] = (frame.lean == "B").astype(float)
+    train, test = frame[:60], frame[60:]
+    first = sites.forecast(train, test, ["A", "B"])
+    flipped = sites.forecast(train, test.assign(site=test.site.map({"A": "B", "B": "A"})), ["A", "B"])
+    assert (first.model == test.lean).all()
+    pd.testing.assert_frame_equal(first[list(sites.FORECASTS)], flipped[list(sites.FORECASTS)])

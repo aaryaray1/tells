@@ -194,19 +194,17 @@ def operator(con, filters, weapon="Operator", size=250):
 def carry(con, filters, weapon):
     where, params = filters.where()
     return rows(con, f"""
-        with team_rounds as (select series, session, game, round,
-                                    count(*) filter (weapon = $weapon) as guns,
-                                    any_value(player) filter (weapon = $weapon) as holder
-                             from player_rounds where {where} group by all),
-        held as (select * from team_rounds where guns > 0),
-        games as (select series, session, game, count(distinct holder) as holders from held group by all)
-        select (select count(*) from team_rounds) as rounds, (select count(*) from held) as held,
+        with mine as (select * from player_rounds where {where}),
+        held as (select * from mine where weapon = $weapon),
+        games as (select series, session, game, count(distinct player) as holders from held group by all)
+        select (select count(distinct ({ROUND_KEY})) from mine) as rounds,
+               (select count(distinct ({ROUND_KEY})) from held) as held,
                (select count(*) from games) as games,
                (select count(*) from games where holders > 1) as shared_games""",
                 params | {"weapon": weapon})[0]
 
 
-def evidence(con, filters, ability, cell, limit=60):
+def evidence(con, filters, ability, cell):
     where, params = filters.where()
     return rows(con, f"""
         select series, game, round, any_value(began)::date::varchar as date, any_value(event) as event,
@@ -215,5 +213,5 @@ def evidence(con, filters, ability, cell, limit=60):
         from player_rounds join casts c using ({ROUND_KEY}, player)
         where {where} and c.ability = $ability
           and floor(c.x / $cell)::int = $cx and floor(c.y / $cell)::int = $cy
-        group by {ROUND_KEY} order by date desc, game, round limit $limit""",
-                params | {"ability": ability, "cell": CELL, "cx": cell[0], "cy": cell[1], "limit": limit})
+        group by {ROUND_KEY} order by date desc, series, game, round""",
+                params | {"ability": ability, "cell": CELL, "cx": cell[0], "cy": cell[1]})

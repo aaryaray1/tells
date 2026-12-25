@@ -3,6 +3,7 @@ import { apiUrl, useApi } from "./api";
 import type { Choice, Choices, MapShape, Options, Sample } from "./api";
 import { capital, dates, plural, sideName } from "./format";
 import { OperatorView } from "./OperatorView";
+import { SiteView } from "./SiteView";
 import { UtilityView } from "./UtilityView";
 
 const START = { team: "1079", map: "lotus", side: "defender", view: "utility", kind: "placeable", weapon: "Operator" };
@@ -31,7 +32,7 @@ export function App() {
   const { data: options, error } = useApi<Options>(apiUrl("options"));
   const team = options?.teams.find((t) => t.id === state.team);
   const filters = {
-    team: state.team, map: state.map, side: state.side || undefined,
+    team: state.team, map: state.map, side: state.view === "sites" ? "attacker" : state.side || undefined,
     player: state.player, agent: state.agent, patch: state.patch, composition: state.composition,
   };
   const { data: shape } = useApi<MapShape>(state.map ? apiUrl(`maps/${state.map}`) : null);
@@ -64,10 +65,11 @@ export function App() {
         <nav aria-label="Views">
           <button type="button" aria-pressed={state.view === "utility"} onClick={() => set({ view: "utility" })}>Utility</button>
           <button type="button" aria-pressed={state.view === "operator"} onClick={() => set({ view: "operator" })}>Weapons</button>
+          <button type="button" aria-pressed={state.view === "sites"} onClick={() => set({ ...clear, view: "sites", side: "attacker" })}>Site reads</button>
         </nav>
       </header>
       <div className="title">
-        <h1>{team?.name ?? "Pick a team"} on {capital(state.map ?? "")}{state.side ? `, ${sideName(state.side)}` : ""}</h1>
+        <h1>{team?.name ?? "Pick a team"} on {capital(state.map ?? "")}{filters.side ? `, ${sideName(filters.side)}` : ""}</h1>
         {sample && <p>{plural(sample.rounds, "round")} from {plural(sample.maps, "map")}{sample.rounds > 0 && `, ${dates(sample)}`}</p>}
       </div>
       <div className="filters">
@@ -75,8 +77,10 @@ export function App() {
           options={options.teams.map((t) => ({ id: t.id, name: `${t.name} (${t.latest.slice(0, 7)})`, rounds: t.rounds }))} />
         <Select label="Map" value={state.map} onChange={(map) => set({ ...clear, map })}
           options={playable.map((m) => ({ id: m.map, name: capital(m.map), rounds: m.rounds }))} />
-        <Select label="Side" value={state.side} any="Both" onChange={(side) => set({ ...clear, side: side ?? "" })}
-          options={[{ id: "defender", name: "Defense", rounds: 0 }, { id: "attacker", name: "Attack", rounds: 0 }]} />
+        {state.view !== "sites" && (
+          <Select label="Side" value={state.side} any="Both" onChange={(side) => set({ ...clear, side: side ?? "" })}
+            options={[{ id: "defender", name: "Defense", rounds: 0 }, { id: "attacker", name: "Attack", rounds: 0 }]} />
+        )}
         {NARROW.map((name) => (
           <Select key={name} label={NARROW_NAMES[name]} value={state[name]} any="Any" onChange={(value) => set({ [name]: value })}
             options={(choices?.[name] ?? []).map((c) => ({ ...c, name: `${name === "player" ? c.name : capital(c.name)} (${c.rounds})` }))} />
@@ -85,6 +89,8 @@ export function App() {
       {!shape ? <p className="note">Drawing the map</p> : state.view === "operator" ? (
         <OperatorView filters={filters} weapons={options.weapons} shape={shape} weapon={state.weapon ?? "Operator"}
           onWeapon={(weapon) => set({ weapon })} />
+      ) : state.view === "sites" ? (
+        <SiteView filters={filters} shape={shape} />
       ) : (
         <UtilityView filters={filters} kinds={options.kinds} shape={shape} kind={state.kind ?? "placeable"}
           onKind={(kind) => set({ kind })} />

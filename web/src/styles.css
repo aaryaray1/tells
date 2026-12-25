@@ -108,6 +108,18 @@ button { cursor: pointer; }
 .phase-track i { display: block; height: 100%; background: var(--heat); border-radius: 0 4px 4px 0; }
 .phase-count { text-align: right; }
 
+.site-name { fill: var(--ink); stroke: var(--board); paint-order: stroke; font-weight: 800; font-stretch: 125%; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.reads li { padding: 14px 0; border-top: 1px solid var(--line); }
+.reads h3 { font-size: 1.0625rem; font-weight: 700; margin-bottom: 8px; }
+.read-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) 48px 84px; gap: 12px; align-items: center; font-size: 0.875rem; margin-top: 6px; }
+.read-row b { font-size: 1rem; }
+.read-track { position: relative; height: 12px; background: #cfdae1; border-radius: 2px; }
+.read-track i { position: absolute; inset: 0 auto 0 0; background: var(--tell); border-radius: 0 4px 4px 0; }
+.read-count { text-align: right; color: var(--soft); }
+.test { margin-top: 12px; padding-top: 16px; border-top: 1px solid var(--ink); }
+.test dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; max-width: 46ch; margin: 10px 0; }
+.test dd { margin: 0; text-align: right; font-weight: 650; }
+
 @media (max-width: 900px) {
   .page { padding: 16px 16px 40px; }
   .split { grid-template-columns: minmax(0, 1fr); gap: 24px; }
