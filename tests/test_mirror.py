@@ -243,8 +243,11 @@ def test_report_respects_filters_but_compares_across_maps():
 
 def test_a_weakness_that_every_team_lost_does_not_count_as_lasting():
     earlier = [0.1 * i for i in range(1, 9)]
+    later = frame(*((i, f"s{i}", "2026-01-01", 1, 10) for i in range(-2, 8)))
     kept = pd.DataFrame({"earlier": earlier, "later": [e / 2 for e in earlier]})
-    assert mirror.still_behind(kept)["low"] > 0
+    found = mirror.still_behind(kept, later)
+    assert found["low"] > 0
+    assert (found["teams"], found["series"], found["chances"]) == (8, 8, 80)
     gone = pd.DataFrame({"earlier": earlier, "later": [e - 2 for e in earlier]})
-    assert mirror.still_behind(gone)["high"] < 0
-    assert mirror.still_behind(kept.assign(earlier=-kept.earlier)) is None
+    assert mirror.still_behind(gone, later)["high"] < 0
+    assert mirror.still_behind(kept.assign(earlier=-kept.earlier), later) is None

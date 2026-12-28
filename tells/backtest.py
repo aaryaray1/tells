@@ -158,25 +158,24 @@ def errors(frame, weight=PRIOR_ROUNDS, draws=500, seed=0, floor=0.3):
 
 
 def improvement(loss, rival, picks):
-    """Gives the share of a rival's squared error the forecast removes, with a range that counts every draw."""
+    """Gives the share of a rival's squared error the forecast removes, with a range that counts every draw. An exact rival has no share."""
     saved, rounds = (loss[rival] - loss["blend"]).to_numpy(), loss["rounds"].to_numpy()
-    size = loss[rival].sum() / rounds.sum()
-    if size <= 0:
-        return np.nan, np.nan, np.nan
-    drawn = saved[picks].sum(axis=1) / rounds[picks].sum(axis=1) / size
-    return (saved.sum() / loss[rival].sum(), *np.percentile(drawn, [2.5, 97.5]))
+    exact = loss[rival].sum() <= 0
+    size = (loss["blend"] if exact else loss[rival]).sum() / rounds.sum()
+    drawn = saved[picks].sum(axis=1) / rounds[picks].sum(axis=1) / (size or 1)
+    return (np.nan if exact else saved.sum() / loss[rival].sum(), *np.percentile(drawn, [2.5, 97.5]))
 
 
 def scored(group, weight, later=LATER):
     """Scores one set of forecasts on the later matches, or returns nothing when it can't be compared."""
     group = group[group.n1 >= later]
     found = errors(group, weight, floor=0)
-    if not found or not np.isfinite([found["gain"], found["leagueGain"]]).all():
+    if not found:
         return None
     setups = group.drop_duplicates(["player", "team", "agent", "map", "side", "ability"])
     held = {series for one in setups.held for series in one}
     rounds = setups.drop_duplicates(["player", "team", "agent", "map", "side"]).n1.sum()
-    return {k: float(v) for k, v in found.items()} | {
+    return {k: float(v) if np.isfinite(v) else None for k, v in found.items()} | {
         "weight": weight, "habits": found["habits"], "players": found["players"], "rounds": int(rounds), "series": len(held)}
 
 

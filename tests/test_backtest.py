@@ -226,8 +226,7 @@ def test_errors_handles_perfect_raw_forecasts():
     result = errors(frame, draws=20, seed=7)
     assert result["raw"] == 0
     assert pd.isna(result["gain"])
-    assert pd.isna(result["low"])
-    assert pd.isna(result["high"])
+    assert result["low"] == result["high"] == pytest.approx(-1)
 
 
 def test_future_only_cells_are_not_selected_as_past_habits(utility_data):
@@ -325,3 +324,11 @@ def test_the_brief_is_scored_on_the_habits_it_would_print():
     rows = [("p", "x", 90), ("p", "x", 80), ("rare", "x", 15), ("q", "x", 70), ("q", "y", 60), ("r", "x", 50)]
     frame = pd.DataFrame([row | {"player": p, "ability": a, "k0": k} for p, a, k in rows])
     assert list(forecast_in_brief(frame).k0) == [90, 70, 60]
+
+
+def test_a_loss_to_an_exact_past_rate_is_still_scored():
+    row = {"team": "t", "league": "VCT", "agent": "a", "map": "m", "side": "s", "ability": "x", "cx": 0, "cy": 0,
+           "k0": 5, "n0": 10, "k1": 5, "n1": 10, "others": 0.1, "peers": 30}
+    result = by_league(pd.DataFrame([row | {"player": f"p{i}", "held": [f"g{i}"]} for i in range(5)]))["VCT"]
+    assert (result["gain"], result["players"], result["series"]) == (None, 5, 5)
+    assert result["high"] < 0

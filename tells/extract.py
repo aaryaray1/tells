@@ -4,6 +4,7 @@ import csv
 import hashlib
 import json
 import os
+import re
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
@@ -11,6 +12,7 @@ import pandas as pd
 
 from tells.config import CACHE_DIR, DATA_DIR, ROOT
 from tells.feed import read_lines, seconds
+from tells.lock import alone
 from tells.replay import replays
 
 TABLES = ("games", "rounds", "players", "positions", "kills", "revives", "casts", "items", "checks", "dropped")
@@ -198,6 +200,9 @@ def run_one(series_id, feed_path, supplement_path, out_dir):
 def series_jobs(limit=None):
     with open(DATA_DIR / "val" / "series.csv", newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
+    for row in rows:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", row["series_id"]):
+            raise ValueError(f"Series id {row['series_id']!r} can't be used as a file name")
     for row in rows[:limit]:
         extra = row["ability_supplement"]
         yield row["series_id"], DATA_DIR / row["file"], DATA_DIR / extra if extra else None
@@ -208,12 +213,18 @@ def main():
     parser.add_argument("--limit", type=int)
     parser.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     args = parser.parse_args()
+    with alone():
+        failed = extract_all(args.limit, args.workers)
+    raise SystemExit(bool(failed))
+
+
+def extract_all(limit, workers):
     out_dir = CACHE_DIR / "tables"
     for name in TABLES:
         (out_dir / name).mkdir(parents=True, exist_ok=True)
     began, failed = time.time(), []
-    with ProcessPoolExecutor(args.workers) as pool:
-        jobs = {pool.submit(run_one, *job, out_dir): job[0] for job in series_jobs(args.limit)}
+    with ProcessPoolExecutor(workers) as pool:
+        jobs = {pool.submit(run_one, *job, out_dir): job[0] for job in series_jobs(limit)}
         for n, future in enumerate(as_completed(jobs), 1):
             if future.exception():
                 failed.append((jobs[future], repr(future.exception())))
@@ -221,7 +232,7 @@ def main():
                 print(f"{n}/{len(jobs)} series, {time.time() - began:.0f}s, {len(failed)} failed", flush=True)
     for series_id, error in failed:
         print(series_id, error)
-    raise SystemExit(bool(failed))
+    return failed
 
 
 if __name__ == "__main__":

@@ -3,8 +3,6 @@ import json
 import subprocess
 import sys
 import threading
-import time
-from contextlib import contextmanager
 
 import duckdb
 import uvicorn
@@ -12,8 +10,9 @@ import uvicorn
 from tells import api
 from tells.config import CACHE_DIR, DATA_DIR
 from tells.extract import fingerprint, series_jobs
+from tells.lock import alone
 from tells.results import FILES, current
-from tells.store import DB_PATH, connect, generation
+from tells.store import DB_PATH, FORMAT, connect, generation
 
 MODULES = {"habits": "backtest", "sites": "sites", "answers": "answers", "mirror": "mirror"}
 
@@ -26,12 +25,13 @@ def run(module):
 
 
 def built_from(path):
-    """Names the build a database came from, or nothing when there is no usable database."""
+    """Names the build a database came from, or nothing when there is none that this version can read."""
     if not path.exists():
         return None
     try:
         with duckdb.connect(str(path), read_only=True) as con:
-            return con.execute("select generation from build_info").fetchall()[0][0]
+            build, made_as = con.execute("select generation, format from build_info").fetchall()[0]
+            return build if made_as == FORMAT else None
     except (duckdb.Error, IndexError):
         return None
 
@@ -56,26 +56,6 @@ def outdated(tables):
     return False
 
 
-@contextmanager
-def alone():
-    """Lets one launcher prepare at a time, since DuckDB keeps other processes out of an open file."""
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    told = False
-    while True:
-        try:
-            lock = duckdb.connect(str(CACHE_DIR / "setup.lock"))
-            break
-        except duckdb.IOException:
-            if not told:
-                print("Another window is preparing the matches. Waiting for it", flush=True)
-            told = True
-            time.sleep(1)
-    try:
-        yield
-    finally:
-        lock.close()
-
-
 def ready():
     """Tells whether the database is current and checked. Without the match files, a finished database is enough."""
     built = built_from(DB_PATH)
@@ -92,7 +72,8 @@ def prepare():
         if built_from(DB_PATH) != generation(CACHE_DIR / "tables", DATA_DIR):
             run("store")
     elif built_from(DB_PATH) is None:
-        raise SystemExit(f"No match data in {DATA_DIR}. Clone the hackathon starter there, or set STL_DATA_DIR.")
+        problem = "The database was made by another version of Tells and has to be rebuilt, but there is no" if DB_PATH.exists() else "No"
+        raise SystemExit(f"{problem} match data in {DATA_DIR}. Clone the hackathon starter there, or set STL_DATA_DIR.")
     with connect() as con:
         waiting = stale(con)
     for name in waiting:
@@ -100,7 +81,7 @@ def prepare():
 
 
 def serve(host, port):
-    if not api.SITE.exists():
+    if not (api.SITE / "index.html").is_file():
         raise SystemExit("The screens aren't built yet. Run npm ci and npm run build in the web folder.")
     threading.Thread(target=api.warm_up, daemon=True).start()
     uvicorn.run(api.app, host=host, port=port)

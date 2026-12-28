@@ -103,11 +103,13 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 **Handoffs**
 - Junie, task 05: 51 API tests, 2 written to fail. Both were real crashes, on a cast without a position and on a death without one. Both fixed.
 - Junie, task 06: 60 tests, 11 written to fail, for 5 kinds of flaw. The most serious: site reads could appear for a league whose check had failed. All fixed. Some of its tests were then adapted to stricter rules.
-- Codex: 18 findings. It found the same league leak on its own, and also that a pass could rest on a single match, that site calls hid a condition, and that the launcher could serve an outdated database. 17 led to changes. One was rejected: it needs a team with matches in both leagues, and no team has that.
+- Codex: 18 findings. It found the same league leak on its own, and also that a pass could rest on a single match, that site calls hid a condition, and that the launcher could serve an outdated database. 17 led to changes. One was rejected, because the case it describes doesn't come up in this data.
 - Codex, second review: 6 findings, all fixed. A map could pass on other maps' results, a site call didn't warn when the opponent's own plants disagreed, and the pins Claude had moved apart no longer showed the true spot. One of the 6 was a sample size Claude had already reported as fixed.
 - Claude's fix for the map check crashed on the real data while its own unit test passed, because the test supplied a column the real code never made. The end-to-end test now covers it.
 - The server repeated the same heavy work when requests came in during warm-up, and used so much memory that it stopped answering. Claude found it by loading many briefs at once. A second request now waits for the first.
 - Codex, third review, before the push: 19 findings, 18 fixed as suggested. The main one: the Brief's checks scored longer lists than the page prints, so a line could borrow a pass from advice nobody sees. Habits, site calls and smoke reads are now scored on exactly the lines the page would have printed, and a fix needs teams that trailed earlier to still trail later.
 - The other one asked for exact match end times. Claude widened the safety margin after a match's last map instead of extracting every match again.
+- Codex, fourth review, after the push: 16 findings, all fixed. The main one: the site check still scored opponents that had never attacked on that map before the test date, which the Brief couldn't have shown. Claude had already reported those totals to Aarya and had to correct them.
+- One finding was about a test Claude wrote for the setup lock. It would have passed with no lock at all.
 
 **In my words**

@@ -13,6 +13,14 @@ FILES = {
     "answers": ("answer_test.json", ("answers.py", "backtest.py", "sites.py", "store.py")),
     "mirror": ("mirror_test.json", ("backtest.py", "mirror.py", "sites.py", "store.py")),
 }
+PARTS = {
+    "habits": ("cutoffs", "weights", "kinds", "brief"), "sites": ("cutoffs", "leagues"),
+    "answers": ("cutoffs", "leagues"), "mirror": ("cutoffs", "metrics"),
+}
+
+
+def whole(result, name):
+    return isinstance(result, dict) and all(isinstance(result.get(part), dict) for part in PARTS[name])
 
 
 def version(con, name):
@@ -42,6 +50,6 @@ def current(con, name, folder=CACHE_DIR):
         return None
     try:
         result = json.loads(path.read_text(encoding="utf-8"))
-        return result if isinstance(result, dict) and result.get("version") == version(con, name) else None
+        return result if whole(result, name) and result.get("version") == version(con, name) else None
     except (duckdb.CatalogException, ValueError):
         return None

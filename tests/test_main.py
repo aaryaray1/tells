@@ -8,6 +8,7 @@ import duckdb
 import pytest
 
 from tells import __main__ as launcher
+from tells.lock import alone
 
 
 @pytest.fixture
@@ -19,6 +20,7 @@ def launch(tmp_path, monkeypatch):
     (data / "val" / "series.csv").write_text("series_id\n", encoding="utf-8")
     cache.mkdir()
     site.mkdir()
+    (site / "index.html").touch()
     state = SimpleNamespace(
         data=data,
         cache=cache,
@@ -55,17 +57,18 @@ def launch(tmp_path, monkeypatch):
     monkeypatch.setattr(launcher, "generation", generation)
     state.really_outdated = launcher.outdated
     monkeypatch.setattr(launcher, "outdated", lambda tables: False)
+    monkeypatch.setattr(launcher, "alone", lambda: alone(cache))
     monkeypatch.setattr(launcher, "current", current)
     monkeypatch.setattr(launcher.threading, "Thread", thread)
     monkeypatch.setattr(launcher.uvicorn, "run", lambda *args, **kwargs: state.servers.append((args, kwargs)))
     return state
 
 
-def make_database(path, build):
+def make_database(path, build, made_as=launcher.FORMAT):
     with duckdb.connect(str(path)) as con:
-        con.execute("create table build_info(generation varchar)")
+        con.execute("create table build_info(generation varchar, format int)")
         if build is not None:
-            con.execute("insert into build_info values (?)", [build])
+            con.execute("insert into build_info values (?, ?)", [build, made_as])
 
 
 @pytest.mark.parametrize("database", ["missing", "old", "current", "no-build-info"])
@@ -178,7 +181,7 @@ def test_failed_step_stops_setup_with_a_command_to_diagnose(launch, monkeypatch,
 
 
 def test_missing_screens_stop_before_connecting_or_serving(launch, monkeypatch):
-    launch.site.rmdir()
+    (launch.site / "index.html").unlink()
     monkeypatch.setattr(launcher, "connect", lambda: pytest.fail("connected before checking screens"))
 
     with pytest.raises(SystemExit) as error:
@@ -245,15 +248,16 @@ def test_a_missing_check_is_rerun_without_the_match_files(launch, monkeypatch):
     assert len(launch.servers) == 1
 
 
-def test_a_second_launcher_waits_for_the_first(launch):
-    code = "import duckdb, sys, time; con = duckdb.connect(sys.argv[1]); print('held', flush=True); time.sleep(1)"
-    other = subprocess.Popen([sys.executable, "-c", code, str(launch.cache / "setup.lock")], stdout=subprocess.PIPE)
-    try:
-        assert other.stdout.readline().strip() == b"held"
-        with launcher.alone():
-            assert other.wait(5) == 0
-    finally:
-        other.kill()
+def test_an_older_database_is_not_served_without_the_match_files(launch, monkeypatch):
+    make_database(launch.db, "old-build", made_as=launcher.FORMAT - 1)
+    (launch.data / "val" / "series.csv").unlink()
+    monkeypatch.setattr(sys, "argv", ["tells"])
+
+    with pytest.raises(SystemExit) as error:
+        launcher.main()
+
+    assert "another version" in str(error.value)
+    assert launch.runs == launch.servers == []
 
 
 def test_a_finished_database_is_served_without_the_match_files(launch, monkeypatch):

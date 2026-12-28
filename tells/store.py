@@ -6,10 +6,12 @@ import pandas as pd
 from tells.abilities import CATALOGUE
 from tells.config import CACHE_DIR, DATA_DIR, ROOT
 from tells.extract import fingerprint, finished, series_jobs
+from tells.lock import alone
 
 DB_PATH = CACHE_DIR / "tells.duckdb"
 SOURCE_TABLES = ("games", "rounds", "players", "positions", "kills", "casts")
 BUILT_BY = ("store.py", "abilities.py")
+FORMAT = 2
 METADATA = ("meta/games.csv", "meta/teams.csv", "meta/characters.csv", "val/series.csv")
 LEAGUE = "case when event like 'Game Changers%' then 'Game Changers' else 'VCT' end"
 
@@ -128,12 +130,17 @@ def build(con, tables_dir, data_dir):
     con.register("abilities", kinds)
     con.execute(SCHEMA)
     con.unregister("abilities")
-    con.execute("create table build_info as select ? as generation", [before])
+    con.execute("create table build_info as select ? as generation, ? as format", [before, FORMAT])
     if generation(tables_dir, data_dir) != before:
         raise RuntimeError("The extracted matches changed during the build. Run it again")
 
 
 def main():
+    with alone():
+        publish()
+
+
+def publish():
     require_current(require_complete(CACHE_DIR / "tables"))
     fresh = DB_PATH.with_suffix(".new")
     fresh.unlink(missing_ok=True)

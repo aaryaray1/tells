@@ -16,7 +16,7 @@ RULES = {
     "sites": ((("generalOverLeague", "low"),), (("generalOverLeague", "series"),),
               tuple(("generalOverLeague", name) for name in ("right", "usual", "rounds"))),
     "smokes": ((("brief", "low"),), (("brief", "series"),), tuple(("brief", name) for name in ("right", "usual", "known"))),
-    "fixes": ((("behind", "low"),), (("behind", "teams"), ("later", "series")), (("behind", "later"), ("behind", "high"))),
+    "fixes": ((("low",), ("behind", "low")), (("behind", "teams"), ("behind", "series")), (("behind", "later"), ("behind", "high"))),
 }
 
 
@@ -34,9 +34,11 @@ def numbers(test, paths):
 def status(part, test):
     """Says whether a forecast passed its check on later matches, failed it, or never had a fair one."""
     needed, support, shown = (numbers(test, paths) for paths in RULES[part])
-    if None in (needed, support, shown) or min(support) < MIN_SUPPORT:
+    if needed is None or support is None or min(support) < MIN_SUPPORT:
         return "untested"
-    return "held" if min(needed) > 0 else "failed"
+    if min(needed) <= 0:
+        return "failed"
+    return "held" if shown else "untested"
 
 
 def check(part, name, league, test):

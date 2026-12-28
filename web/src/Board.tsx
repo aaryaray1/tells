@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import type { Cell, Finding, MapShape } from "./api";
 import { findingKey } from "./format";
 
-type Placed = Pin & { atX: number };
+type Placed = Pin & { atX: number; atY: number };
 type Pin = { key: string; x: number; y: number; aim: [number, number] | null; label: string };
 
 type Props = {
@@ -26,13 +26,17 @@ function boundsOf(path: string) {
   return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
 }
 
-function apart(marks: Pin[], gap: number, left: number, right: number) {
+type Box = ReturnType<typeof boundsOf>;
+
+function apart(marks: Pin[], gap: number, box: Box) {
   const placed: Placed[] = [];
   for (const mark of marks) {
-    const free = (at: number) => at >= left && at <= right && !placed.some((p) => Math.hypot(p.atX - at, p.y - mark.y) < gap);
-    let x = mark.x;
-    for (let step = 0; step < 200 && !free(x); step++) x = mark.x + (step % 2 ? -1 : 1) * (Math.floor(step / 2) + 1) * (gap / 4);
-    placed.push({ ...mark, atX: x });
+    const around = (from: number, step: number, low: number, high: number) => Array.from({ length: 200 }, (_, i) =>
+      from + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * step).filter((v) => v === from || (v >= low && v <= high));
+    const spots = around(mark.y, gap, box.top, box.top + box.height).flatMap((y) =>
+      around(mark.x, gap / 4, box.left, box.left + box.width).map((x) => ({ x, y })));
+    const spot = spots.find(({ x, y }) => !placed.some((p) => Math.hypot(p.atX - x, p.atY - y) < gap)) ?? mark;
+    placed.push({ ...mark, atX: spot.x, atY: spot.y });
   }
   return placed;
 }
@@ -44,7 +48,7 @@ export function Board({ shape, heat, heatSize, heatLabel, findings = [], pins, s
   const most = Math.max(1, ...heat.map((c) => c.rounds));
   const marks = apart(pins ?? findings.map((f, i) => ({
     key: findingKey(f), x: f.x, y: f.y, aim: f.aim, label: `Habit ${i + 1}: ${f.name}, ${f.abilityName}, ${f.hits} of ${f.rounds} rounds`,
-  })), unit * 4, box.left, box.left + box.width);
+  })), unit * 4, box);
   const ordered = marks.map((pin, i) => ({ pin, rank: i + 1, key: pin.key }));
   const front = ordered.sort((a, b) => Number(a.key === selected) - Number(b.key === selected) || b.rank - a.rank);
 
@@ -81,9 +85,9 @@ export function Board({ shape, heat, heatSize, heatLabel, findings = [], pins, s
           <line key={`aim-${key}`} x1={f.x} y1={f.y} x2={f.x + f.aim[0] * unit * 5} y2={f.y + f.aim[1] * unit * 5}
             className="pin-aim" strokeWidth={unit * 0.6} />
         ))}
-        {front.map(({ pin: f, key }) => f.atX !== f.x && (
+        {front.map(({ pin: f, key }) => (f.atX !== f.x || f.atY !== f.y) && (
           <g key={`from-${key}`} className="pin-from" strokeWidth={unit * 0.35}>
-            <line x1={f.x} y1={f.y} x2={f.atX} y2={f.y} />
+            <line x1={f.x} y1={f.y} x2={f.atX} y2={f.atY} />
             <circle cx={f.x} cy={f.y} r={unit * 0.7} />
           </g>
         ))}
@@ -91,7 +95,7 @@ export function Board({ shape, heat, heatSize, heatLabel, findings = [], pins, s
           <g
             key={key}
             className={key === selected ? "pin is-selected" : "pin"}
-            transform={`translate(${f.atX} ${f.y})`}
+            transform={`translate(${f.atX} ${f.atY})`}
             {...(onSelect ? { role: "button", tabIndex: 0, "aria-pressed": key === selected } : { role: "img" })}
             aria-label={f.label}
             onClick={() => onSelect?.(key)}

@@ -89,11 +89,11 @@ function HabitRow(props: { finding: Finding; rank: number; open: boolean; onSele
 }
 
 function outcome(t: HabitTest) {
-  const range = `${percent(Math.abs(t.gain))} ${t.gain > 0 ? "lower" : "higher"}`;
-  const blend = t.low > 0 || t.high < 0
+  const range = `${percent(Math.abs(t.gain ?? 0))} ${(t.gain ?? 0) > 0 ? "lower" : "higher"}`;
+  const blend = t.gain === null ? "repeating the player's past rate was exactly right, so the forecast couldn't beat it" : t.low > 0 || t.high < 0
     ? `the forecast's squared error was ${range} than repeating the player's past rate`
     : "the forecast did no clearly better than repeating the player's past rate";
-  if (t.leagueLow > 0) return `${blend}, and ${percent(t.leagueGain)} lower than using other players' rate alone`;
+  if (t.leagueLow > 0) return `${blend}, and ${percent(t.leagueGain ?? 0)} lower than using other players' rate alone`;
   if (t.leagueHigh < 0) return `${blend}, but other players' rate alone was closer still, so treat these as history more than a forecast`;
   return `${blend}, but not clearly better than other players' rate alone, so treat these as history more than a forecast`;
 }

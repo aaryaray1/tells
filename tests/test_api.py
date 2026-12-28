@@ -234,7 +234,7 @@ def test_missing_and_stale_saved_results_are_untested(client, route, name):
     test_client, con, saved = client
     assert get(test_client, route)["test"] is None
     filename = results.FILES[name][0]
-    saved.files[filename] = {"version": results.version(con, name), "marker": "matched"}
+    saved.files[filename] = {"version": results.version(con, name), "marker": "matched"} | {part: {} for part in results.PARTS[name]}
     assert get(test_client, route)["test"]["marker"] == "matched"
     con.execute("update build_info set generation = 'different-build'")
     assert get(test_client, route)["test"] is None

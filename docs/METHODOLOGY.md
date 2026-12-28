@@ -56,8 +56,8 @@ Each rate is compared with other teams in the same league, on the same maps and 
 A part is printed only if it passed in this league:
 
 - **Habits:** the forecast's error is lower than the past rate's and lower than the others' rate, with both whole ranges above zero, on the habits this page would have printed. A habit that fails this can still be printed, marked "On record, not a forecast". Either way it must be expected in at least 20% of rounds, or it isn't worth planning around.
-- **Site reads and first smokes:** more right calls than the simple guess, with the whole range above zero. Both are scored only on the calls this page would have printed, and the map must have scored calls of its own. A site is named only with 30 or more plants from other teams, at least half of them on that site and no tie. Otherwise the page says it's too close to call. If this team's own plants, 10 or more, went to another site more often, the line says so.
-- **Fixes:** your team is worse than its peers, and teams that trailed their peers earlier still trailed them later, with the whole range above zero.
+- **Site reads and first smokes:** more right calls than the simple guess, with the whole range above zero. Both are scored only on the calls this page would have printed, and the map must have scored calls of its own. A site call is scored only for a team that had already attacked on that map before the date. A site is named only with 30 or more plants from other teams, at least half of them on that site and no tie. Otherwise the page says it's too close to call. If this team's own plants, 10 or more, went to another site more often, the line says so.
+- **Fixes:** your team is worse than its peers, and teams that trailed their peers earlier still trailed them later. Across all teams, earlier results must also predict later ones. Both whole ranges must be above zero.
 
 Each pass must rest on at least 5 later series, habits also on 5 players, and fixes on 5 teams. With less, the part counts as untested. Results and samples are listed under "What passed, and what we left out". The Operator line is labelled as a record, because it isn't a tested forecast.
 
@@ -65,6 +65,6 @@ Each pass must rest on at least 5 later series, habits also on 5 players, and fi
 
 - The choice of smokes for Answer it, the headcount of 2 or 3 defenders, and the three Mirror measures were made after looking at later matches with a single cutoff date. They count as exploratory. The dates per league were chosen afterwards and applied once, with the same 70% rule.
 - Choosing the mix for habits replaced a fixed 12 rounds after we had seen results on the later matches. The numbers are chosen on earlier matches only, but the idea came afterwards.
-- VCT has far fewer matches than Game Changers, so its ranges are wider, and some maps can't be tested.
+- A league or map with few matches gets wider ranges, or no check at all.
 - Several parts are checked at once and the ranges aren't widened for that.
 - Teams change players. A team's record can include people who have left, so the team list shows when each team last played.

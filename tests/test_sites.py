@@ -187,6 +187,20 @@ def test_run_scores_each_league_after_its_own_date(monkeypatch):
         assert test["generalOverLeague"]["maps"] == {"ascent": rounds}
 
 
+def test_a_team_new_to_the_map_is_not_scored_as_a_brief_call(monkeypatch):
+    monkeypatch.setattr(sites, "MIN_TRAIN", 20)
+    monkeypatch.setattr(sites, "MIN_PEERS", 5)
+    day = pd.Timestamp("2026-01-01", tz="UTC")
+    rows = [{"series": f"s{i}", "session": 1, "game": "1", "round": 1, "team": "new" if i >= 45 else "old", "circuit": "VCT",
+             "site": "AB"[i % 2], "lean": "AB"[i % 2], "mean_A": i % 2, "series_began": day + pd.Timedelta(days=i),
+             "series_ended": day + pd.Timedelta(days=i)} for i in range(50)]
+    test = sites.run_league({"ascent": pd.DataFrame(rows)}, "VCT", day + pd.Timedelta(days=40), {("ascent", "other"), ("ascent", "old")})
+    assert (test["overall"]["rounds"], test["generalOverLeague"]) == (10, None)
+    rows = [r | {"team": "peer"} if i < 20 else r for i, r in enumerate(rows)]
+    test = sites.run_league({"ascent": pd.DataFrame(rows)}, "VCT", day + pd.Timedelta(days=40), {("ascent", "old")})
+    assert test["generalOverLeague"]["rounds"] == 5
+
+
 def test_site_reads_report_every_attack_round_and_respect_filters():
     con = database()
     early = sites.early_reads(con, "ascent")

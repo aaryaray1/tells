@@ -223,10 +223,10 @@ def persistence(table, cut, least=MIN_TEAM_CHANCES, draws=1000, seed=0, **peers)
             "earlier": counts(earlier), "later": counts(later),
             "correlation": float(both.earlier.corr(both.later)), "low": float(low), "high": float(high),
             "worstTeams": len(worst), "worstEarlier": float(worst.earlier.mean()), "worstLater": float(worst.later.mean()),
-            "behind": still_behind(both)}
+            "behind": still_behind(both, halves[1])}
 
 
-def still_behind(both, draws=2000, seed=0):
+def still_behind(both, later_half, draws=2000, seed=0):
     """Measures how far teams that trailed their peers earlier still trail them later, resampling teams."""
     behind = both[both.earlier.round(9) > 0]
     if len(behind) < 2:
@@ -234,7 +234,7 @@ def still_behind(both, draws=2000, seed=0):
     later = behind.later.to_numpy()
     drawn = later[np.random.default_rng(seed).integers(0, len(later), (draws, len(later)))].mean(axis=1)
     low, high = np.percentile(drawn, [2.5, 97.5])
-    return {"teams": len(behind), "earlier": float(behind.earlier.mean()), "later": float(later.mean()), "low": float(low), "high": float(high)}
+    return {**counts(later_half[later_half.team.isin(behind.index)]), "teams": len(behind), "earlier": float(behind.earlier.mean()), "later": float(later.mean()), "low": float(low), "high": float(high)}
 
 
 def by_league(table, cuts, **options):

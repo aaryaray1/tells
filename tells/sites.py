@@ -43,6 +43,10 @@ select series, session, game, round, attack as team, {LEAGUE} as circuit, series
 from round_info join spans using (series)
 where map = $map and plant_x is not null and plant_y is not null and plant_t >= $at + $gap
 """
+ATTACKED = f"""
+with spans as ({SPANS})
+select distinct map, attack from round_info join spans using (series) where series_ended < $cut
+"""
 SPOTS = """
 with attackers as (select series, session, game, round, player from player_rounds
                    where map = $map and side = 'attacker'),
@@ -226,7 +230,7 @@ def split(rounds, cut):
 def run(con, at=READ_AT):
     """Tests each league from its own date, learning from every earlier match in any league."""
     reads, cuts = {name: early_reads(con, name, at)[0] for name in SITES}, cutoffs(con)
-    found = {league: run_league(reads, league, cut) for league, cut in cuts.items()}
+    found = {league: run_league(reads, league, cut, set(con.execute(ATTACKED, {"cut": cut}).fetchall())) for league, cut in cuts.items()}
     found = {league: test for league, test in found.items() if test}
     return {"at": at, "cutoffs": dates(cuts), "leagues": found}
 
@@ -241,7 +245,8 @@ def over_usual(every):
             "maps": {name: len(rows) for name, rows in ready.groupby("map")}}
 
 
-def run_league(reads, league, cut):
+def run_league(reads, league, cut, attacked):
+    """Tests one league. A team counts as called only on maps it had attacked on before the date."""
     results, maps = [], {}
     for name, rounds in reads.items():
         if rounds.empty:
@@ -251,6 +256,7 @@ def run_league(reads, league, cut):
         if len(train) < MIN_TRAIN or test.empty:
             continue
         picks = forecast(train, test, list(SITES[name]))
+        picks["called"] &= np.array([(name, team) in attacked for team in test.team])
         right = picks.assign(map=name, series=test.series, circuit=test.circuit, **{f: picks[f] == test.site for f in FORECASTS})
         maps[name] = score(right, right.series)
         results.append(right)

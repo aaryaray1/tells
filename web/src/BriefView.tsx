@@ -18,7 +18,7 @@ const REASONS: Record<Check["part"], string> = {
   habits: "on later matches, it didn't clearly beat both the player's past rate and other players' rate",
   sites: "on later matches, it didn't clearly beat naming the map's most common site",
   smokes: "on later matches, it didn't clearly beat naming the map's most common site",
-  fixes: "teams that trailed others here earlier weren't clearly behind later",
+  fixes: "teams that trailed others here earlier weren't clearly behind later, or earlier results didn't predict later ones",
 };
 
 const NOTES: Record<BriefReport["notes"][number], (report: BriefReport) => string> = {
@@ -58,9 +58,10 @@ function OperatorLine({ data, side, least }: { data: BriefOperator; side: string
     .map((p) => `${percent(p.forward / p.rounds)} ${PHASES[p.phase]} (${p.forward} of ${plural(p.rounds, "round")}, ${plural(p.maps, "map")})`);
   return (
     <p>
-      <strong>{data.main.name}</strong> is the main Operator player, with {data.main.rounds} of the team's {data.held} Operator rounds, over {plural(data.main.maps, "map")}. Plays it
-      forward {forward.join(", ")}.
-      <small>All maps: {data.rounds} {sideName(side)} rounds over {plural(data.sideMaps, "map")}. An Operator in {plural(data.held, "round")}, over {plural(data.maps, "map")}. This is their record, not a forecast.</small>
+      <strong>{data.main.name}</strong> is the main Operator player, with {data.main.rounds} of the team's {data.held} Operator rounds, over {plural(data.main.maps, "map")}.{" "}
+      {forward.length > 0 ? `Share of rounds seen forward: ${forward.join(", ")}.` : "The data has no positions for those rounds."}
+      <small>All maps: {data.rounds} {sideName(side)} rounds over {plural(data.sideMaps, "map")}. An Operator in {plural(data.held, "round")}, over {plural(data.maps, "map")}. Forward means two recorded
+        positions in ground the other side usually walks early. Only rounds where the player moved in that part of the round count. This is their record, not a forecast.</small>
     </p>
   );
 }
@@ -132,7 +133,7 @@ function proof(c: Check) {
   if (!c.test) return "";
   switch (c.part) {
     case "habits":
-      return `${percent(c.test.gain)} less error than past rates alone and ${percent(c.test.leagueGain)} less than other players' rates, on the habits this page would have printed: ${plural(c.test.habits, "habit")}, ${plural(c.test.rounds, "player-round")} and ${plural(c.test.series, "series", "series")} on all maps`;
+      return `${percent(c.test.gain ?? 0)} less error than past rates alone and ${percent(c.test.leagueGain ?? 0)} less than other players' rates, on the habits this page would have printed: ${plural(c.test.habits, "habit")}, ${plural(c.test.rounds, "player-round")} and ${plural(c.test.series, "series", "series")} on all maps. We changed how it mixes the two rates after seeing results on these matches`;
     case "sites": {
       const s = c.test.generalOverLeague;
       return s ? `right on ${s.right} of ${plural(s.rounds, "plant")} where this page would have named a site, against ${s.usual} for the most common site, over ${plural(s.series, "series", "series")} on all tested maps` : "";
@@ -143,7 +144,7 @@ function proof(c: Check) {
     }
     case "fixes": {
       const b = c.test.behind;
-      return b ? `${plural(b.teams, "team")} that trailed others earlier still trailed by ${points(b.later)} points later (likely ${points(b.low)} to ${points(b.high)}), over ${plural(c.test.later.series, "later series", "later series")}. Exploratory, since we picked the measure after seeing these matches` : "";
+      return b ? `${plural(b.teams, "team")} that trailed others earlier still trailed by ${points(b.later)} points on average later (likely ${points(b.low)} to ${points(b.high)}), over ${plural(b.series, "later series", "later series")}. Exploratory, since we picked the measure after seeing these matches` : "";
     }
   }
 }

@@ -54,10 +54,10 @@ export type HabitTest = {
   raw: number;
   league: number;
   blend: number;
-  gain: number;
+  gain: number | null;
   low: number;
   high: number;
-  leagueGain: number;
+  leagueGain: number | null;
   leagueLow: number;
   leagueHigh: number;
 };
@@ -142,7 +142,7 @@ export type MirrorTest = {
   worstTeams: number;
   worstEarlier: number;
   worstLater: number;
-  behind: { teams: number; earlier: number; later: number; low: number; high: number } | null;
+  behind: { teams: number; series: number; earlier: number; later: number; low: number; high: number } | null;
 };
 
 export type Mirror = {

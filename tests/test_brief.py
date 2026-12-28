@@ -83,7 +83,7 @@ def test_missing_result_container_is_untested(result):
     ("habits", {"brief": {"placeable": {"VCT": {"low": 0.1}}}}),
     ("sites", {"leagues": {"VCT": {"maps": {"ascent": {"rounds": 1}}}}}),
     ("answers", {"leagues": {"VCT": {"brief": {"low": 0.1, "series": 9, "maps": {"ascent": 9}}}}}),
-    ("mirror", {"metrics": {"early": {"VCT": {"behind": {"low": 0.1, "teams": 8}, "later": {"series": 9}}}}}),
+    ("mirror", {"metrics": {"early": {"VCT": {"low": 0.1, "behind": {"low": 0.1, "teams": 8, "series": 9}}}}}),
 ])
 def test_partial_results_are_untested(part, result):
     results = result_set() | {part: result}
@@ -105,6 +105,17 @@ def test_a_pass_on_too_few_series_or_players_does_not_count():
     smoke = {"low": 0.1, "right": 9, "usual": 5, "known": 10, "maps": {"ascent": 10}}
     assert brief.status("smokes", {"brief": smoke | {"series": 4}}) == "untested"
     assert brief.status("smokes", {"brief": smoke | {"series": 5}}) == "held"
+
+
+def test_a_fix_needs_earlier_results_to_predict_later_ones():
+    behind = {"low": 0.1, "later": 0.2, "high": 0.3, "teams": 8, "series": 9}
+    assert brief.status("fixes", {"low": 0.1, "behind": behind}) == "held"
+    assert brief.status("fixes", {"low": -0.1, "behind": behind}) == "failed"
+    assert brief.status("fixes", {"low": 0.1, "behind": behind | {"series": 4}}) == "untested"
+
+
+def test_losing_to_an_exact_rival_is_a_failure_not_a_missing_check():
+    assert brief.status("habits", HABIT | {"gain": None, "low": -1.0}) == "failed"
 
 
 def test_smoke_reads_need_scored_calls_on_the_same_map():
