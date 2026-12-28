@@ -4,7 +4,18 @@ import duckdb
 import pandas as pd
 import pytest
 
-from tells.backtest import bands, by_league, cutoff, errors, forecast_on_screen, habits
+from tells.backtest import (
+    WEIGHTS,
+    bands,
+    best_weight,
+    by_league,
+    cutoffs,
+    errors,
+    forecast_in_brief,
+    forecast_on_screen,
+    habits,
+    tuning_date,
+)
 
 
 @pytest.fixture
@@ -28,7 +39,7 @@ def backtest_db():
             t double, x double, y double
         )
     """)
-    con.execute("create table round_info (series varchar, began timestamp)")
+    con.execute("create table round_info (series varchar, began timestamp, event varchar)")
     yield con
     con.close()
 
@@ -39,7 +50,7 @@ def add_round(con, player, number, day, weapon="Rifle", series=None, event="VCT"
         "insert into player_rounds values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [series or f"{player}-{number}", "session", 1, number, player, "Cypher", "Map", "attack", began, weapon, event, team or player],
     )
-    con.execute("insert into round_info values (?, ?)", [series or f"{player}-{number}", began])
+    con.execute("insert into round_info values (?, ?, ?)", [series or f"{player}-{number}", began, event])
 
 
 def add_casts(con, player, number, count=1, x=100, y=100):
@@ -122,10 +133,43 @@ def test_operator_positions_count_once_within_time_window(backtest_db):
     assert (alpha.k0, alpha.n0, alpha.k1, alpha.n1, alpha.others) == (1, 2, 1, 2, 0.5)
 
 
-def test_cutoff_uses_round_start_quantile(backtest_db):
+def test_each_league_gets_its_own_round_start_quantile(backtest_db):
     for number, day in enumerate((0, 1, 2, 3, 4), 1):
         add_round(backtest_db, "alpha", number, day)
-    assert cutoff(backtest_db, share=0.5) == datetime(2025, 1, 3)
+        add_round(backtest_db, "guest", number, day + 100, event="Game Changers NA")
+    assert cutoffs(backtest_db, share=0.5) == {"VCT": datetime(2025, 1, 3), "Game Changers": datetime(2025, 4, 13)}
+
+
+def test_the_tuning_date_ignores_later_matches_and_other_leagues(backtest_db):
+    for number, day in enumerate((0, 1, 2, 3, 4), 1):
+        add_round(backtest_db, "alpha", number, day)
+    cut = datetime(2025, 1, 4)
+    assert tuning_date(backtest_db, "VCT", cut, share=0.5) == datetime(2025, 1, 2)
+    for number in range(20, 30):
+        add_round(backtest_db, "alpha", number, 9)
+        add_round(backtest_db, "guest", number, 0, event="Game Changers NA")
+    assert tuning_date(backtest_db, "VCT", cut, share=0.5) == datetime(2025, 1, 2)
+
+
+def test_matches_kept_for_the_test_never_reach_the_tuning(utility_data):
+    inner, cut = datetime(2025, 1, 2), datetime(2025, 1, 4)
+    before = habits(utility_data, "placeable", inner, earlier=1, later=1, until=cut)
+    assert before.n1.max() == 2
+    for number in range(20, 40):
+        add_round(utility_data, "alpha", number, 6)
+        add_casts(utility_data, "alpha", number)
+    after = habits(utility_data, "placeable", inner, earlier=1, later=1, until=cut)
+    order = ["player", "cx", "cy"]
+    pd.testing.assert_frame_equal(before.sort_values(order, ignore_index=True), after.sort_values(order, ignore_index=True))
+
+
+def test_the_weight_follows_what_carried_over():
+    row = {"player": "p", "team": "t", "league": "VCT", "agent": "a", "map": "m", "side": "s", "ability": "x", "cx": 0, "cy": 0,
+           "k0": 10, "n0": 20, "n1": 20, "others": 0.1, "peers": 30, "held": ["g"]}
+    assert best_weight(pd.DataFrame([row | {"k1": 10}])) == min(WEIGHTS)
+    assert best_weight(pd.DataFrame([row | {"k1": 2}])) == max(WEIGHTS)
+    assert best_weight(pd.DataFrame([row | {"k1": 6}])) == 20
+    assert best_weight(pd.DataFrame([row | {"k1": 6, "n1": 7}])) == 12
 
 
 def test_bands_have_hand_computed_rates_and_boundaries():
@@ -152,7 +196,8 @@ def test_errors_have_hand_computed_weighted_losses_and_player_bootstrap():
     result = errors(frame, weight=2, draws=1000, seed=7)
     assert result == pytest.approx({
         "habits": 2, "players": 2, "raw": 1 / 8, "league": 1 / 48, "blend": 113 / 1728,
-        "gain": 103 / 216, "low": 7 / 16, "high": 5 / 9,
+        "gain": 103 / 216, "low": 5 / 18, "high": 7 / 8,
+        "leagueGain": -77 / 36, "leagueLow": -15 / 4, "leagueHigh": -4 / 3,
     })
 
 
@@ -231,7 +276,7 @@ def test_teammates_and_former_teams_follow_the_screen(utility_data):
 
 
 def test_only_forecasts_the_screen_shows_are_scored():
-    rows = [{"player": p, "team": p, "league": "VCT", "agent": "a", "map": "m", "side": "s", "ability": "t", "cx": 0, "cy": 0, "k0": k0, "n0": 10, "k1": 1,
+    rows = [{"player": p, "team": p, "league": "VCT", "agent": "a", "map": "m", "side": "s", "ability": "t", "cx": 0, "cy": 0, "k0": k0, "n0": 10, "k1": 3,
              "n1": 10, "others": others, "peers": n, "held": ["x", "y"]}
             for p, k0, others, n in (("shown", 2, 0.1, 30), ("unseen", 0, 0.0, 30), ("usual", 2, 0.2, 30), ("few", 2, 0.1, 29))]
     frame = pd.DataFrame(rows)
@@ -265,3 +310,18 @@ def test_series_spanning_the_cutoff_is_in_neither_half(utility_data):
     after = habits(utility_data, "placeable", datetime(2025, 1, 4), earlier=2, later=2)
     order = ["player", "cx", "cy"]
     pd.testing.assert_frame_equal(before.sort_values(order, ignore_index=True), after.sort_values(order, ignore_index=True))
+
+
+def test_draws_where_the_simple_guess_is_perfect_still_count_against_the_forecast():
+    perfect = [{"player": f"p{i}", "k0": 5, "n0": 10, "k1": 5, "n1": 10, "others": 0.1} for i in range(4)]
+    frame = pd.DataFrame([*perfect, {"player": "wrong", "k0": 10, "n0": 10, "k1": 1, "n1": 10, "others": 0.1}])
+    result = errors(frame, weight=20)
+    assert result["gain"] > 0 > result["low"]
+
+
+def test_the_brief_is_scored_on_the_habits_it_would_print():
+    row = {"team": "t", "league": "VCT", "agent": "a", "map": "m", "side": "s", "cx": 0, "cy": 0, "n0": 100, "others": 0.05,
+           "peers": 30, "weight": 4}
+    rows = [("p", "x", 90), ("p", "x", 80), ("rare", "x", 15), ("q", "x", 70), ("q", "y", 60), ("r", "x", 50)]
+    frame = pd.DataFrame([row | {"player": p, "ability": a, "k0": k} for p, a, k in rows])
+    assert list(forecast_in_brief(frame).k0) == [90, 70, 60]

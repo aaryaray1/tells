@@ -40,8 +40,8 @@ def current(con, name, folder=CACHE_DIR):
     path = folder / FILES[name][0]
     if not path.exists():
         return None
-    result = json.loads(path.read_text(encoding="utf-8"))
     try:
-        return result if result.get("version") == version(con, name) else None
-    except duckdb.CatalogException:
+        result = json.loads(path.read_text(encoding="utf-8"))
+        return result if isinstance(result, dict) and result.get("version") == version(con, name) else None
+    except (duckdb.CatalogException, ValueError):
         return None

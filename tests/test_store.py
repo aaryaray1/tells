@@ -40,7 +40,7 @@ def inputs(tmp_path_factory):
                                             "agent": agent, "weapon": "rifle", "armor": 50,
                                             "loadout": 4000, "x": i, "y": i + 1,
                                             "charges": str({"trapwire": 2, "viper's-pit": 0})})
-                    rows["positions"].append({**round_key, "player": player, "t": 2.0, "x": i, "y": i + 1})
+                    rows["positions"] += [{**round_key, "player": player, "t": 2.0, "x": x, "y": x + 1} for x in (99, i)]
                 for ability in ("trapwire", "future-ability"):
                     rows["casts"].append({**round_key, "player": "player-0", "ability": ability,
                                           "t": 5.0, "x": 1, "y": 2, "vx": 3, "vy": 4})
@@ -99,6 +99,10 @@ def test_invalid_sessions_are_excluded_from_all_match_tables(store):
         assert store.execute(f"select session, count(*) from {table} group by session order by session").fetchall() == [
             (1, count), (2, count),
         ]
+
+
+def test_the_last_of_two_positions_at_one_moment_is_kept(store):
+    assert store.execute("select distinct x from positions order by x").fetchall() == [(i,) for i in range(10)]
 
 
 def test_charges_are_read_per_ability_even_with_an_apostrophe(store):

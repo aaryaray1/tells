@@ -6,9 +6,9 @@ import numpy as np
 import pandas as pd
 
 from tells.abilities import describe
-from tells.backtest import cutoff
+from tells.backtest import SPANS, cutoffs, dates
 from tells.results import save
-from tells.scout import sample
+from tells.scout import leagues_played, sample
 from tells.sites import SITES, label_sites, split
 from tells.store import LEAGUE, connect
 
@@ -24,12 +24,13 @@ MIN_GROUP_SERIES = 5
 READY = (2, 3)
 ROUND = ["series", "session", "game", "round"]
 SPOT = ["league", "map", "ability", "cx", "cy"]
+MOST_READS = 2
 LETTERS = ("A", "B", "C")
 
 FINITE = "select * from positions where isfinite(x::double) and isfinite(y::double)"
 
 SMOKES = f"""
-with spans as (select series, min(began) as series_began, max(began) as series_ended from round_info group by series),
+with spans as ({SPANS}),
 firsts as (
     select c.series, c.session, c.game, c.round, c.t, c.ability, p.player, p.name, p.agent, p.patch, p.composition, p.map,
            p.team, p.x as start_x, p.y as start_y, r.defense, {LEAGUE.replace("event", "r.event")} as league,
@@ -65,9 +66,9 @@ select alive.* exclude (seen) from alive left join died using (series, session, 
 where died is null or seen > died
 """
 PLANTS = f"""
-with spans as (select series, min(began) as series_began, max(began) as series_ended from round_info group by series)
+with spans as ({SPANS})
 select {LEAGUE} as league, map, plant_x, plant_y, series_began, series_ended
-from round_info join spans using (series) where plant_x is not null
+from round_info join spans using (series) where plant_x is not null and plant_y is not null
 """
 
 
@@ -135,8 +136,26 @@ def goes_elsewhere(rows):
 
 def trusted(rows):
     """Lists the team and spot pairs a coach would have been shown as a call."""
-    pairs = [(*key, True) for key, group in rows.groupby([*SPOT, "team"]) if len(group) >= MIN_SEEN and not goes_elsewhere(group)]
-    return pd.DataFrame(pairs, columns=[*SPOT, "team", "trusted"])
+    known = rows.site.notna()
+    each = rows.assign(known=known, right=known & (rows.site == rows.call)).groupby([*SPOT, "team"], as_index=False).agg(
+        rounds=("call", "size"), known=("known", "sum"), right=("right", "sum"))
+    elsewhere = (each.known >= MIN_OWN_PLANTS) & (each.right < 0.5 * each.known)
+    return each.loc[(each.rounds >= MIN_SEEN) & ~elsewhere, [*SPOT, "team"]].assign(trusted=True)
+
+
+def printed(rows):
+    """Lists the few spots per team and map that the Brief would have shown."""
+    seen = rows.groupby([*SPOT, "team"]).size().rename("seen").reset_index().merge(trusted(rows), on=[*SPOT, "team"])
+    order = seen.sort_values(["seen", *SPOT], ascending=[False, *[True] * len(SPOT)])
+    return order.groupby(["team", "league", "map"]).head(MOST_READS)[[*SPOT, "team"]]
+
+
+def brief_score(known):
+    """Scores the Brief's own reads, with the plants behind them on each map."""
+    if known.series.nunique() < 2:
+        return None
+    better = (known.site == known.call).astype(float) - (known.site == known.usual).astype(float)
+    return {**accuracy(known), **gap(better, known.series), "maps": {m: len(g) for m, g in known.groupby("map")}}
 
 
 def counts(rows):
@@ -215,12 +234,6 @@ def backed(rows):
     return bool(gap and gap["low"] > 0)
 
 
-def leagues_played(con, filters):
-    where, params = filters.where()
-    query = f"select distinct {LEAGUE} as league from player_rounds where {where} order by league"
-    return [r[0] for r in con.execute(query, params).fetchall()]
-
-
 def report(con, smokes, filters, us, size=250):
     attack = replace(filters, side="attacker")
     every = called(smokes, calls(smokes))
@@ -289,14 +302,14 @@ def accuracy(rows):
             "usual": int((rows.site == rows.usual).sum())}
 
 
-def run(con, smokes, cut):
+def run(con, smokes, cuts):
     """Shows a coach only what earlier matches gave, then scores those calls on later matches, per league."""
-    train, test = split(smokes, cut)
-    earlier = called(train, calls(train))
-    table = earlier[[*SPOT, "call"]].drop_duplicates()
-    later = called(test, table).merge(trusted(earlier), on=[*SPOT, "team"]).join(usual_sites(con, cut), on=["league", "map"])
     out = {}
-    for league, rows in later.groupby("league"):
+    for league, cut in cuts.items():
+        train, test = split(smokes[smokes.league == league], cut)
+        earlier = called(train, calls(train))
+        table = earlier[[*SPOT, "call"]].drop_duplicates()
+        rows = called(test, table).merge(trusted(earlier), on=[*SPOT, "team"]).join(usual_sites(con, cut), on=["league", "map"])
         known = rows[rows.site.notna()]
         if known.series.nunique() < 2:
             continue
@@ -304,15 +317,15 @@ def run(con, smokes, cut):
         out[league] = {
             **plants(rows), "all": accuracy(known), "early": accuracy(known[known.plant_t - known.t >= EARLY_SECONDS]),
             "overUsual": gap(better, known.series), "readiness": readiness(rows), "readyGap": ready_gap(rows),
-            "moved": movement(rows), "movedGap": joined_gap(rows),
+            "moved": movement(rows), "movedGap": joined_gap(rows), "brief": brief_score(known.merge(printed(earlier), on=[*SPOT, "team"])),
         }
-    return {"cutoff": str(cut.date()), "leagues": out}
+    return {"cutoffs": dates(cuts), "leagues": out}
 
 
 def main():
     argparse.ArgumentParser(description="Does the first smoke name the site, and does reacting pay?").parse_args()
     with connect() as con:
-        result = run(con, load(con), cutoff(con))
+        result = run(con, load(con), cutoffs(con))
         save(con, "answers", result)
     print(json.dumps(result, indent=1))
 

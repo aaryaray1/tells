@@ -44,6 +44,7 @@ class Habit:
     rounds: int
     matches: int
     league_rate: float
+    weight: float = PRIOR_ROUNDS
 
     def __post_init__(self) -> None:
         _validate_counts(self.hits, self.rounds)
@@ -59,7 +60,7 @@ class Habit:
 
     @property
     def expected(self) -> float:
-        return expected_rate(self.hits, self.rounds, self.league_rate)
+        return expected_rate(self.hits, self.rounds, self.league_rate, self.weight)
 
     @property
     def edge(self) -> float:

@@ -176,7 +176,7 @@ def test_run_scores_only_calls_the_tab_would_have_shown(con):
         add_round(con, f"later{i}", site=B if i else A, at_a=2 if i else 0, held=i > 0, plant=40 if i else 25, day=f"2026-03-0{i + 1}")
         add_round(con, f"new{i}", attack="new", day=f"2026-03-0{i + 1}")
     con.execute("update round_info set plant_x = null, plant_y = null where series = 'later3'")
-    result = answers.run(con, answers.load(con), CUT)["leagues"]["VCT"]
+    result = answers.run(con, answers.load(con), {"VCT": CUT})["leagues"]["VCT"]
     assert (result["rounds"], result["planted"]) == (4, 4)
     assert result["all"] == {"known": 3, "series": 3, "right": 1, "usual": 2}
     assert (result["early"]["known"], result["early"]["right"]) == (2, 0)
@@ -221,3 +221,11 @@ def test_a_filter_can_reveal_that_a_player_breaks_the_pattern(con):
     smokes = answers.load(con)
     assert [a["breaks"] for a in answers.report(con, smokes, Filters("them", "ascent"), "us")["answers"]] == [False]
     assert [a["breaks"] for a in answers.report(con, smokes, Filters("them", "ascent", player="them1"), "us")["answers"]] == [True]
+
+
+def test_the_brief_prints_each_teams_two_most_used_spots_per_map():
+    def spot(cx, rounds, site="A", place="ascent"):
+        return [{"league": "VCT", "map": place, "ability": "x", "cx": cx, "cy": 0, "team": "t", "call": "A", "site": site}] * rounds
+
+    rows = pd.DataFrame(spot(1, 5) + spot(2, 9) + spot(3, 7) + spot(4, 20, "B") + spot(5, 4, place="bind"))
+    assert sorted(zip(*[answers.printed(rows)[c] for c in ("map", "cx")], strict=True)) == [("ascent", 2), ("ascent", 3), ("bind", 5)]

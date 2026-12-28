@@ -48,7 +48,9 @@ left join abilities a using (ability);
 
 create table positions as
 select p.series, p.session, p.game, p.round, p.player, p.t, p.x, p.y
-from raw_positions p join round_info using (series, session, game, round);
+from raw_positions p join round_info using (series, session, game, round)
+-- Two updates can share a timestamp, so keep the one the feed wrote last
+qualify row_number() over (partition by p.series, p.session, p.game, p.round, p.player, p.t order by p.file_row_number desc) = 1;
 
 create table kills as
 select k.* exclude (valid) from raw_kills k join round_info using (series, session, game, round);
@@ -109,7 +111,8 @@ def build(con, tables_dir, data_dir):
     before = generation(tables_dir, data_dir)
     for name in SOURCE_TABLES:
         files = quoted(tables_dir / name / "*.parquet")
-        con.execute(f"create view raw_{name} as select * from read_parquet({files}, union_by_name=true)")
+        numbered = ", file_row_number=true" if name == "positions" else ""
+        con.execute(f"create view raw_{name} as select * from read_parquet({files}, union_by_name=true{numbered})")
     if any((tables_dir / "revives").glob("*.parquet")):
         files = quoted(tables_dir / "revives" / "*.parquet")
         con.execute(f"create view raw_revives as select * from read_parquet({files}, union_by_name=true)")

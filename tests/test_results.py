@@ -35,3 +35,9 @@ def test_a_result_that_is_not_a_number_is_refused(con, tmp_path):
     with pytest.raises(ValueError):
         results.save(con, "habits", {"a": float("nan")}, tmp_path)
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("text", ["", '{"version": ', "[]", "null"])
+def test_a_damaged_result_counts_as_missing(con, tmp_path, text):
+    (tmp_path / results.FILES["habits"][0]).write_text(text, encoding="utf-8")
+    assert results.current(con, "habits", tmp_path) is None

@@ -6,15 +6,17 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier
 
-from tells.backtest import cutoff
+from tells.backtest import SPANS, cutoffs, dates
 from tells.habits import expected_rate
 from tells.results import save
-from tells.scout import ROUND_KEY, rows, sample
+from tells.scout import ROUND_KEY, leagues_played, rows, sample
 from tells.store import LEAGUE, connect
 
 READ_AT = 10
 PLANT_GAP = 5
 MIN_TRAIN = 150
+MIN_PEERS = 30
+CLEAR = 0.5
 ROUND = ["series", "session", "game", "round"]
 FORECASTS = ("league", "team", "lean", "general", "table", "model")
 
@@ -36,7 +38,7 @@ SITES = {
 }
 
 PLANTS = f"""
-with spans as (select series, min(began) as series_began, max(began) as series_ended from round_info group by series)
+with spans as ({SPANS})
 select series, session, game, round, attack as team, {LEAGUE} as circuit, series_began, series_ended, plant_x, plant_y
 from round_info join spans using (series)
 where map = $map and plant_x is not null and plant_y is not null and plant_t >= $at + $gap
@@ -47,7 +49,7 @@ with attackers as (select series, session, game, round, player from player_round
 latest as (select series, session, game, round, player, max(p.t) as seen,
                   arg_max(p.x, p.t) as x, arg_max(p.y, p.t) as y
            from positions p join attackers using (series, session, game, round, player)
-           where p.t between 0 and $at group by all),
+           where p.t between 0 and $at and isfinite(p.x::double) and isfinite(p.y::double) group by all),
 deaths as (select series, session, game, round, victim as player, max(t) as died from kills where t <= $at group by all)
 select latest.* exclude (seen) from latest left join deaths using (series, session, game, round, player)
 where died is null or seen > died
@@ -57,7 +59,8 @@ with thrown as (select series, session, game, round, player, c.t
                 from casts c join player_rounds r using (series, session, game, round, player)
                 where r.map = $map and r.side = 'attacker' and c.t between 0 and $at)
 select t.series, t.session, t.game, t.round, p.x, p.y
-from thrown t asof join positions p
+from thrown t asof join (select * from positions semi join thrown using (series, session, game, round, player) where t <= $at
+  and isfinite(x::double) and isfinite(y::double)) p
   on t.series = p.series and t.session = p.session and t.game = p.game and t.round = p.round
  and t.player = p.player and t.t >= p.t
 """
@@ -150,11 +153,19 @@ def site_reads(con, filters, early, size=250):
     planted = con.execute(LATE_PLANTS.format(key=ROUND_KEY, where=where),
                           params | {"at": READ_AT, "gap": PLANT_GAP}).fetchall()[0][0]
     return {
-        "sample": sample(con, attack), "at": READ_AT, "sites": sites, "planted": planted, "readable": len(ours),
+        "sample": sample(con, attack), "leagues": leagues_played(con, attack), "at": READ_AT, "sites": sites, "planted": planted, "readable": len(ours),
         "mix": [{"site": s, "rounds": int((ours.site == s).sum())} for s in sites],
         "leans": [share_table(pool, sites, filters.team, lean) for lean in sites],
         "heat": heat_cells(seen, sites, size), "heatSize": size, "centres": SITES[filters.map],
     }
+
+
+def call(table):
+    """Names the site to expect after a lean, or nothing when other teams' plants don't settle it."""
+    total, hits = table["othersRounds"], sorted((s["othersHits"] for s in table["sites"]), reverse=True)
+    if total < MIN_PEERS or hits[0] < CLEAR * total or hits[0] == hits[1]:
+        return None
+    return max(table["sites"], key=lambda s: s["othersHits"])["site"]
 
 
 def favourite(frame, fallback):
@@ -170,12 +181,12 @@ def forecast(train, test, sites):
     league = favourite(train, sites[0])
     teams = {t: favourite(g, league) for t, g in train.groupby("team")}
     overall = {s: float((train.site == s).mean()) for s in sites}
-    tables, general, covered = {}, {}, {}
+    tables, general, peers, made = {}, {}, {}, {}
     for key in set(zip(test.team, test.lean, strict=True)):
         table = share_table(train, sites, *key)
-        covered[key] = table["othersRounds"] > 0
-        tables[key] = {s["site"]: s["expected"] for s in table["sites"]} if covered[key] else overall
-        general[key] = {s["site"]: s["others"] for s in table["sites"]} if covered[key] else overall
+        peers[key], made[key] = table["othersRounds"], call(table) is not None
+        tables[key] = {s["site"]: s["expected"] for s in table["sites"]} if peers[key] else overall
+        general[key] = {s["site"]: s["others"] for s in table["sites"]} if peers[key] else overall
     keys = list(zip(test.team, test.lean, strict=True))
     features = [c for c in train if c.split("_")[0] in ("mean", "closest", "near", "casts")]
     model = HistGradientBoostingClassifier(max_iter=150, learning_rate=0.05, max_leaf_nodes=8, random_state=0)
@@ -185,7 +196,7 @@ def forecast(train, test, sites):
         "general": [max(general[k], key=general[k].get) for k in keys],
         "table": [max(tables[k], key=tables[k].get) for k in keys],
         "model": model.predict(test[features]),
-        "covered": [covered[k] for k in keys],
+        "peers": [peers[k] for k in keys], "called": [made[k] for k in keys],
         "general_error": [squared_error(general[k], site) for k, site in zip(keys, test.site, strict=True)],
         "table_error": [squared_error(tables[k], site) for k, site in zip(keys, test.site, strict=True)],
     }, index=test.index)
@@ -202,7 +213,7 @@ def gain_interval(right, series, better, worse, draws=1000, seed=0):
 
 def score(right, series):
     return {"rounds": len(right), "series": int(pd.Series(np.asarray(series)).nunique()),
-            "leagues": sorted(right["circuit"].unique()), "withPeers": int(right["covered"].sum()),
+            "leagues": sorted(right["circuit"].unique()), "withPeers": int((right["peers"] > 0).sum()),
             "correct": {name: int(right[name].sum()) for name in FORECASTS},
             **{name: float(right[name].mean()) for name in FORECASTS}}
 
@@ -213,22 +224,42 @@ def split(rounds, cut):
 
 
 def run(con, at=READ_AT):
-    cut = cutoff(con)
+    """Tests each league from its own date, learning from every earlier match in any league."""
+    reads, cuts = {name: early_reads(con, name, at)[0] for name in SITES}, cutoffs(con)
+    found = {league: run_league(reads, league, cut) for league, cut in cuts.items()}
+    found = {league: test for league, test in found.items() if test}
+    return {"at": at, "cutoffs": dates(cuts), "leagues": found}
+
+
+def over_usual(every):
+    """Scores the forecast against the map's usual site, only where the Brief would name a site."""
+    ready = every[every.called]
+    if ready.empty:
+        return None
+    return {**gain_interval(ready, ready.series, "general", "league"), "rounds": len(ready), "series": int(ready.series.nunique()),
+            "right": int(ready.general.sum()), "usual": int(ready.league.sum()),
+            "maps": {name: len(rows) for name, rows in ready.groupby("map")}}
+
+
+def run_league(reads, league, cut):
     results, maps = [], {}
-    for name, centres in SITES.items():
-        rounds, _ = early_reads(con, name, at)
-        train, test = split(rounds, cut) if len(rounds) else (rounds, rounds)
+    for name, rounds in reads.items():
+        if rounds.empty:
+            continue
+        train, test = split(rounds, cut)
+        test = test[test.circuit == league]
         if len(train) < MIN_TRAIN or test.empty:
             continue
-        picks = forecast(train, test, list(centres))
-        right = picks.assign(series=test.series, circuit=test.circuit, **{f: picks[f] == test.site for f in FORECASTS})
+        picks = forecast(train, test, list(SITES[name]))
+        right = picks.assign(map=name, series=test.series, circuit=test.circuit, **{f: picks[f] == test.site for f in FORECASTS})
         maps[name] = score(right, right.series)
         results.append(right)
     if not results:
         return None
     every = pd.concat(results, ignore_index=True)
     return {
-        "at": at, "cutoff": str(cut.date()), "overall": score(every, every.series), "maps": maps,
+        "overall": score(every, every.series), "maps": maps,
+        "generalOverLeague": over_usual(every),
         "tableOverLean": gain_interval(every, every.series, "table", "lean"),
         "tableOverGeneral": gain_interval(every, every.series, "table", "general"),
         "tableErrorOverGeneral": gain_interval(every, every.series, "table_error", "general_error"),
@@ -243,10 +274,10 @@ def main():
     args = parser.parse_args()
     with connect() as con:
         result = run(con, args.at)
-        if result and args.at == READ_AT:
+        if args.at == READ_AT:
             save(con, "sites", result)
-    if result is None:
-        raise SystemExit(f"No map has {MIN_TRAIN} earlier planted rounds and at least one later one to test on.")
+    if not result["leagues"]:
+        print(f"No map has {MIN_TRAIN} earlier planted rounds and at least one later one to test on.")
     print(json.dumps(result, indent=1))
 
 

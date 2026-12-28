@@ -214,6 +214,15 @@ def test_persistence_keeps_the_two_halves_apart():
     assert mirror.persistence(frame(*groups[:6]), cut, least=10, matches=1) is None
 
 
+def test_each_league_is_checked_from_its_own_date():
+    groups = [(f"t{i}", f"{half}{i}", day, i, 10) for i in range(10) for half, day in (("a", "2026-01-01"), ("b", "2026-03-01"))]
+    vct = frame(*groups)
+    table = pd.concat([vct, vct.assign(league="Game Changers")], ignore_index=True)
+    cuts = {"VCT": pd.Timestamp("2026-02-01", tz="UTC"), "Game Changers": pd.Timestamp("2026-06-01", tz="UTC")}
+    found = mirror.by_league(table, cuts, least=10, matches=1)
+    assert {league: test["leagues"] for league, test in found.items()} == {"VCT": ["VCT"]}
+
+
 def test_series_dates_come_from_every_round_not_only_deaths():
     con = database()
     con.execute("insert into player_rounds select * replace ('2' as game, timestamptz '2026-01-02' as began) from player_rounds")
@@ -230,3 +239,12 @@ def test_report_respects_filters_but_compares_across_maps():
     result = mirror.report(con, tables, Filters("us", "elsewhere"))
     assert result["metrics"][0]["here"]["chances"] == 0
     assert [m["metric"] for m in result["metrics"]] == list(mirror.METRICS)
+
+
+def test_a_weakness_that_every_team_lost_does_not_count_as_lasting():
+    earlier = [0.1 * i for i in range(1, 9)]
+    kept = pd.DataFrame({"earlier": earlier, "later": [e / 2 for e in earlier]})
+    assert mirror.still_behind(kept)["low"] > 0
+    gone = pd.DataFrame({"earlier": earlier, "later": [e - 2 for e in earlier]})
+    assert mirror.still_behind(gone)["high"] < 0
+    assert mirror.still_behind(kept.assign(earlier=-kept.earlier)) is None

@@ -1,13 +1,14 @@
 import argparse
 import json
+from dataclasses import replace
 
 import numpy as np
 import pandas as pd
 
 from tells.abilities import CATALOGUE
-from tells.backtest import cutoff
+from tells.backtest import SPANS, cutoffs, dates
 from tells.results import save
-from tells.scout import COLUMNS, sample
+from tells.scout import COLUMNS, leagues_played, sample
 from tells.sites import split
 from tells.store import LEAGUE, connect
 
@@ -63,12 +64,11 @@ select d.*, c.ability, not exists (
 from final d join charges c using (series, session, game, round, player)
 where c.held = 1 and list_contains($single, c.ability)
 """
-DATES = "select series, min(began) as series_began, max(began) as series_ended from round_info group by series"
 
 
 def load(con):
     """Returns one table per metric, with a row for every chance and whether it went wrong."""
-    dates = con.execute(DATES).df()
+    dates = con.execute(SPANS).df()
     deaths = con.execute(TRADES, {"window": TRADE_SECONDS}).df().merge(dates, on="series")
     held = con.execute(HELD, {"single": list(SINGLE_USE)}).df().merge(dates, on="series")
     kills = deaths[deaths.kind == "kill"]
@@ -173,7 +173,7 @@ def people(table, rows, limit=6):
 
 
 def heat(rows, size):
-    spots = rows[(rows.bad == 1) & rows.x.notna()]
+    spots = rows[(rows.bad == 1) & rows.x.notna() & rows.y.notna()]
     cells = spots[ROUND].assign(cx=(spots.x // size).astype(int), cy=(spots.y // size).astype(int)).drop_duplicates()
     return [{"cx": int(cx), "cy": int(cy), "rounds": int(n)} for (cx, cy), n in cells.groupby(["cx", "cy"]).size().items()]
 
@@ -196,7 +196,7 @@ def report(con, tables, filters, size=250):
             "people": people(table, here), "heat": heat(here, size),
             "abilities": abilities(table, here) if name == "unused" else [],
         })
-    return {"sample": sample(con, filters), "metrics": out, "heatSize": size,
+    return {"sample": sample(con, filters), "leagues": leagues_played(con, replace(filters, map=None)), "metrics": out, "heatSize": size,
             "tradeSeconds": TRADE_SECONDS, "earlySeconds": EARLY_SECONDS}
 
 
@@ -222,14 +222,31 @@ def persistence(table, cut, least=MIN_TEAM_CHANCES, draws=1000, seed=0, **peers)
     return {"teams": len(both), "leagues": sorted(later.league.unique()),
             "earlier": counts(earlier), "later": counts(later),
             "correlation": float(both.earlier.corr(both.later)), "low": float(low), "high": float(high),
-            "worstTeams": len(worst), "worstEarlier": float(worst.earlier.mean()), "worstLater": float(worst.later.mean())}
+            "worstTeams": len(worst), "worstEarlier": float(worst.earlier.mean()), "worstLater": float(worst.later.mean()),
+            "behind": still_behind(both)}
+
+
+def still_behind(both, draws=2000, seed=0):
+    """Measures how far teams that trailed their peers earlier still trail them later, resampling teams."""
+    behind = both[both.earlier.round(9) > 0]
+    if len(behind) < 2:
+        return None
+    later = behind.later.to_numpy()
+    drawn = later[np.random.default_rng(seed).integers(0, len(later), (draws, len(later)))].mean(axis=1)
+    low, high = np.percentile(drawn, [2.5, 97.5])
+    return {"teams": len(behind), "earlier": float(behind.earlier.mean()), "later": float(later.mean()), "low": float(low), "high": float(high)}
+
+
+def by_league(table, cuts, **options):
+    found = {league: persistence(table[table.league == league], cut, **options) for league, cut in cuts.items()}
+    return {league: test for league, test in found.items() if test}
 
 
 def main():
     argparse.ArgumentParser(description="Do a team's weak spots carry over to later matches?").parse_args()
     with connect() as con:
-        cut, tables = cutoff(con), load(con)
-        result = {"cutoff": str(cut.date()), "metrics": {name: persistence(tables[name], cut) for name in METRICS}}
+        cuts, tables = cutoffs(con), load(con)
+        result = {"cutoffs": dates(cuts), "metrics": {name: by_league(tables[name], cuts) for name in METRICS}}
         save(con, "mirror", result)
     print(json.dumps(result, indent=1))
 

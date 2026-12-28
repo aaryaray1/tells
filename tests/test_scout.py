@@ -181,7 +181,7 @@ def test_each_filter_scopes_sample_findings_heat_and_weapon_profile(db, column):
     assert [(h["player"], h["rounds"]) for h in profile["holders"]] == [("p", 1)]
     assert profile["heat"] == [{"phase": 0, "cx": 0, "cy": 0, "rounds": 1}]
     assert profile["phases"] == [{"player": "p", "side": "defender", "phase": 0,
-                                  "rounds": 1, "forward": 0}]
+                                  "rounds": 1, "maps": 1, "forward": 0}]
     assert profile["carry"] == {"rounds": 1, "held": 1, "games": 1, "shared_games": 0}
 
 

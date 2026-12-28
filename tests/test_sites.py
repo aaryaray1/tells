@@ -79,7 +79,7 @@ def database():
                    event varchar default 'VCT')""")
     con.execute("""create table player_rounds(series varchar, session bigint, game varchar, round bigint, player varchar,
                    team varchar, side varchar, map varchar, agent varchar, patch varchar, composition varchar,
-                   began timestamptz)""")
+                   began timestamptz, event varchar)""")
     con.execute("""create table positions(series varchar, session bigint, game varchar, round bigint, player varchar,
                    t double, x double, y double)""")
     con.execute("""create table casts(series varchar, session bigint, game varchar, round bigint, player varchar,
@@ -93,7 +93,7 @@ def database():
         key = ("s", 1, "1", number)
         con.execute("insert into round_info values (?,?,?,?,'ascent',?,'2026-01-01',?,?,?,'VCT')", (*key, team, plant_t, px, py))
         for player, side, squad in ((f"{team}1", "attacker", team), ("d1", "defender", "d")):
-            con.execute("insert into player_rounds values (?,?,?,?,?,?,?,'ascent','sova','1','sova','2026-01-01')",
+            con.execute("insert into player_rounds values (?,?,?,?,?,?,?,'ascent','sova','1','sova','2026-01-01','VCT')",
                         (*key, player, squad, side))
         con.execute("insert into positions values (?,?,?,?,?,9,?,?), (?,?,?,?,?,11,?,?), (?,?,?,?,'d1',5,?,?)",
                     (*key, f"{team}1", ax, ay, *key, f"{team}1", bx, by, *key, bx, by))
@@ -141,27 +141,50 @@ def test_plants_without_a_known_spot_still_count_as_planted():
     assert (reads["planted"], reads["readable"]) == (1, 0)
 
 
-def test_run_without_enough_rounds_reports_nothing():
-    assert sites.run(database()) is None
+def test_run_without_enough_rounds_reports_no_league():
+    assert sites.run(database())["leagues"] == {}
 
 
-def test_run_names_the_leagues_of_the_scored_rounds(monkeypatch):
+@pytest.mark.parametrize(("hits", "site"), [
+    ((20, 10, 0), "A"), ((15, 14, 1), "A"), ((14, 13, 3), None), ((15, 15, 0), None), ((29, 0, 0), None),
+])
+def test_a_site_is_named_only_when_other_teams_settle_it(hits, site):
+    table = {"othersRounds": sum(hits), "sites": [{"site": s, "othersHits": n} for s, n in zip("ABC", hits, strict=True)]}
+    assert sites.call(table) == site
+
+
+def test_only_calls_the_brief_would_make_count_towards_its_check():
+    rows = [{"called": True, "general": i > 0, "league": False, "series": f"a{i}", "map": "ascent"} for i in range(6)]
+    rows += [{"called": False, "general": True, "league": False, "series": f"b{i}", "map": "bind"} for i in range(9)]
+    found = sites.over_usual(pd.DataFrame(rows))
+    assert (found["rounds"], found["series"], found["right"], found["usual"]) == (6, 6, 5, 0)
+    assert found["gain"] == pytest.approx(5 / 6)
+    assert found["maps"] == {"ascent": 6}
+    assert sites.over_usual(pd.DataFrame(rows[6:])) is None
+
+
+def test_run_scores_each_league_after_its_own_date(monkeypatch):
     con = duckdb.connect()
     con.execute("create table seed as select range as i, 'g' || range as series, 1 as session, '1' as game, 1 as round from range(60)")
-    con.execute("""create table round_info as select series, session, game, round, 'ascent' as map, 'x' as attack,
+    con.execute("""create table round_info as select series, session, game, round, 'ascent' as map, if(i % 4 < 2, 'x', 'y') as attack,
                    timestamptz '2026-01-01' + to_days(i::int) as began, 30.0 as plant_t, if(i % 2 = 0, $ax, $bx) as plant_x,
                    if(i % 2 = 0, $ay, $by) as plant_y, if(i < 30, 'VCT Americas', 'Game Changers NA') as event from seed""",
                 dict(zip(("ax", "ay", "bx", "by"), (*sites.SITES["ascent"]["A"], *sites.SITES["ascent"]["B"]), strict=True)))
-    con.execute("""create table player_rounds as select series, session, game, round, 'x1' as player, 'x' as team,
+    con.execute("""create table player_rounds as select series, session, game, round, 'x1' as player, attack as team,
                    'attacker' as side, map, began from round_info""")
     con.execute("""create table positions as select series, session, game, round, 'x1' as player, 9.0 as t,
                    plant_x as x, plant_y as y from round_info""")
     con.execute("create table casts as select *, 'x1' as player, 5.0 as t, 0.0 as x, 0.0 as y from seed where i < 0")
     con.execute("create table kills as select *, 5.0 as t, 'x1' as victim from seed where i < 0")
     monkeypatch.setattr(sites, "MIN_TRAIN", 20)
+    monkeypatch.setattr(sites, "MIN_PEERS", 5)
     result = sites.run(con)
-    assert result["overall"]["leagues"] == result["maps"]["ascent"]["leagues"] == ["Game Changers"]
-    assert result["overall"]["correct"]["lean"] == result["overall"]["rounds"] > 0
+    assert result["cutoffs"] == {"Game Changers": "2026-02-20", "VCT": "2026-01-21"}
+    for league, rounds in (("Game Changers", 10), ("VCT", 10)):
+        test = result["leagues"][league]
+        assert test["overall"]["leagues"] == test["maps"]["ascent"]["leagues"] == [league]
+        assert test["overall"]["correct"]["lean"] == test["overall"]["rounds"] == rounds
+        assert test["generalOverLeague"]["maps"] == {"ascent": rounds}
 
 
 def test_site_reads_report_every_attack_round_and_respect_filters():

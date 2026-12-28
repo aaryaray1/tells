@@ -1,24 +1,50 @@
-from functools import lru_cache
+import logging
+from functools import lru_cache, wraps
+from threading import RLock
 from typing import Annotated, Literal
 
 import duckdb
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 
-from tells import answers, mirror, scout, sites
+from tells import answers, brief, mirror, scout, sites
 from tells.abilities import KINDS
 from tells.config import ROOT
 from tells.maps import describe_map
-from tells.results import current
+from tells.results import FILES, current
 from tells.store import connect
 
+log = logging.getLogger("uvicorn.error")
 app = FastAPI(title="Tells")
 SITE = ROOT / "web" / "dist"
 Side = Literal["attacker", "defender"]
 League = Literal["VCT", "Game Changers"]
 
 
-@lru_cache(maxsize=1)
+def shared(maxsize):
+    """Caches results and makes a second caller wait for the first, instead of repeating heavy work beside it."""
+    def wrap(load):
+        cached, lock = lru_cache(maxsize)(load), RLock()
+
+        @wraps(load)
+        def once(*args):
+            with lock:
+                return cached(*args)
+        once.cache_clear = cached.cache_clear
+        return once
+    return wrap
+
+
+@app.middleware("http")
+async def recheck_pages(request, call_next):
+    """Makes browsers ask again for the page, since an old copy points at scripts that no longer exist."""
+    reply = await call_next(request)
+    if not request.url.path.startswith("/assets/"):
+        reply.headers["Cache-Control"] = "no-cache"
+    return reply
+
+
+@shared(1)
 def database():
     return connect()
 
@@ -31,25 +57,25 @@ def cursor():
         con.close()
 
 
-@lru_cache(maxsize=1)
+@shared(1)
 def all_options():
     with database().cursor() as con:
         return scout.options(con)
 
 
-@lru_cache(maxsize=32)
+@shared(32)
 def drawn_map(name):
     with database().cursor() as con:
         return describe_map(con, name)
 
 
-@lru_cache(maxsize=16)
+@shared(16)
 def early_reads(name):
     with database().cursor() as con:
         return sites.early_reads(con, name)
 
 
-@lru_cache(maxsize=1)
+@shared(1)
 def mirror_tables():
     with database().cursor() as con:
         try:
@@ -58,10 +84,25 @@ def mirror_tables():
             raise HTTPException(503, "The match database is out of date. Run python -m tells.extract and python -m tells.store, then restart") from problem
 
 
-@lru_cache(maxsize=1)
+@shared(1)
 def first_smokes():
     with database().cursor() as con:
         return answers.load(con)
+
+
+def warm_up():
+    """Fills the slow caches in the background, so the first visitor doesn't wait for them."""
+    try:
+        names = [m["map"] for m in all_options()["maps"]]
+        mirror_tables()
+        first_smokes()
+        for name in names:
+            drawn_map(name)
+            if name in sites.SITES:
+                early_reads(name)
+        log.info("Every screen is ready")
+    except (duckdb.Error, HTTPException, OSError) as problem:
+        log.warning("Could not prepare the screens: %s", getattr(problem, "detail", problem))
 
 
 def known_map(name):
@@ -104,7 +145,9 @@ def get_utility(con: Con, chosen: Chosen, kind: Annotated[list[str], Query()] = 
                 ability: str | None = None, least: Annotated[int, Query(ge=1, le=200)] = 10):
     if not set(kind) <= set(KINDS):
         raise HTTPException(422, "Unknown kind of utility")
-    return scout.utility(con, chosen, tuple(kind), ability, least) | {"test": current(con, "habits")}
+    test = current(con, "habits")
+    weights = (test or {}).get("weights")
+    return scout.utility(con, chosen, tuple(kind), ability, least, weights=weights) | {"test": test}
 
 
 @app.get("/api/operator")
@@ -131,6 +174,14 @@ def get_answers(con: Con, chosen: Chosen, us: str):
     if chosen.map not in sites.SITES:
         raise HTTPException(404, "This map's sites aren't labelled yet")
     return answers.report(con, first_smokes(), chosen, us) | {"test": current(con, "answers")}
+
+
+@app.get("/api/brief")
+def get_brief(con: Con, team: str, map: str, us: str):
+    known_map(map)
+    tests = {name: current(con, name) for name in FILES}
+    early = early_reads(map) if map in sites.SITES else None
+    return brief.report(con, scout.Filters(team, map), us, tests, early, first_smokes(), mirror_tables())
 
 
 @app.get("/api/evidence")
