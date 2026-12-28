@@ -79,3 +79,35 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 
 **In my words**
 
+## 2026-12-28
+
+**Tools:** Claude Code built the Brief, the launcher and the league checks. Junie CLI tested the API (task 05), then the Brief and launcher (task 06), each in its own git worktree while Claude kept working. Codex reviewed the result.
+
+**Built**
+- Brief: a printable match plan that uses only forecasts which passed a check in that league. It lists what passed and what didn't.
+- `python -m tells`: one command that extracts, builds, checks and serves.
+- Separate test dates for VCT and Game Changers. Their seasons end months apart, so one shared date couldn't test both fairly. Claude noticed while deciding what the Brief may print.
+- README and methodology.
+
+**Went wrong**
+- One pooled test had hidden the difference between leagues. Each forecast now passes or fails per league, Answer it warns when its reads fail, and the Brief doesn't use them.
+- Claude had put a range on the habit forecast against only one of its two rivals. Both now need one. How much to trust other players is now chosen from earlier matches. The idea came after seeing the later results, and the methodology says so.
+- The same query gave different answers between runs. Two positions for one player at one timestamp were picked at random. The last one written is now kept.
+- Claude's first cache warm-up ran inside the API and hung the test suite. It moved to the launcher.
+- The Brief had no floor on how common a habit must be. It now asks for at least 20% of rounds.
+- Two tabs came up blank in screenshots. The browser had kept an old page that pointed at deleted scripts, which would have hit anyone after an update. The server now makes browsers check again.
+
+**Made faster**
+- One step in Answer it took nearly all of its time. It was rewritten without a loop, and the old and new versions gave identical output on the real data. The Brief loads in a few seconds.
+
+**Handoffs**
+- Junie, task 05: 51 API tests, 2 written to fail. Both were real crashes, on a cast without a position and on a death without one. Both fixed.
+- Junie, task 06: 60 tests, 11 written to fail, for 5 kinds of flaw. The most serious: site reads could appear for a league whose check had failed. All fixed. Some of its tests were then adapted to stricter rules.
+- Codex: 18 findings. It found the same league leak on its own, and also that a pass could rest on a single match, that site calls hid a condition, and that the launcher could serve an outdated database. 17 led to changes. One was rejected: it needs a team with matches in both leagues, and no team has that.
+- Codex, second review: 6 findings, all fixed. A map could pass on other maps' results, a site call didn't warn when the opponent's own plants disagreed, and the pins Claude had moved apart no longer showed the true spot. One of the 6 was a sample size Claude had already reported as fixed.
+- Claude's fix for the map check crashed on the real data while its own unit test passed, because the test supplied a column the real code never made. The end-to-end test now covers it.
+- The server repeated the same heavy work when requests came in during warm-up, and used so much memory that it stopped answering. Claude found it by loading many briefs at once. A second request now waits for the first.
+- Codex, third review, before the push: 19 findings, 18 fixed as suggested. The main one: the Brief's checks scored longer lists than the page prints, so a line could borrow a pass from advice nobody sees. Habits, site calls and smoke reads are now scored on exactly the lines the page would have printed, and a fix needs teams that trailed earlier to still trail later.
+- The other one asked for exact match end times. Claude widened the safety margin after a match's last map instead of extracting every match again.
+
+**In my words**
