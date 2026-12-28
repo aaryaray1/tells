@@ -59,6 +59,7 @@ button { cursor: pointer; }
 .pin { cursor: pointer; }
 .pin-target { fill: transparent; }
 .pin-dot { fill: var(--tell); stroke: var(--board); }
+.pin-from { stroke: var(--ink); fill: var(--ink); }
 .pin-aim { stroke: var(--tell); stroke-linecap: round; }
 .pin text { fill: #fff; font-weight: 750; pointer-events: none; }
 .pin.is-selected .pin-dot { stroke: var(--ink); }
@@ -141,3 +142,38 @@ button { cursor: pointer; }
 .test h3 { font-size: 1rem; font-weight: 700; margin: 14px 0 6px; }
 .habit-more h3 { font-size: 1rem; font-weight: 700; margin: 14px 0 4px; }
 .habit-more .mirror-row + p { margin-top: 12px; }
+
+.caution { max-width: 62ch; margin: 10px 0 14px; padding: 10px 14px; background: var(--board); border-left: 4px solid var(--tell); }
+.brief { display: grid; gap: 36px; }
+.brief h2 { font-size: 1.375rem; font-weight: 700; font-stretch: 112%; }
+.brief small { display: block; font-size: 0.8125rem; color: var(--soft); }
+.print { justify-self: start; padding: 8px 16px; background: var(--ink); color: #fff; border: 0; border-radius: 99px; }
+.brief-body { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 28px; align-items: start; }
+.brief-body .board svg { max-height: 44vh; }
+.brief-body p { max-width: 66ch; }
+.brief-list { display: grid; gap: 12px; margin-bottom: 14px; }
+.brief-list li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; align-items: start; }
+.site-mark { font-size: 1.25rem; line-height: 1.2; font-weight: 800; font-stretch: 125%; text-align: center; }
+.brief-checks { margin: 10px 0 0; padding-left: 18px; max-width: 80ch; }
+
+@media (max-width: 900px) {
+  .brief-body { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media print {
+  @page { margin: 11mm; }
+  :root { background: #fff; font-size: 9.5px; }
+  .page { padding: 0; }
+  .top nav, .filters, .print { display: none; }
+  .title { margin: 6px 0 10px; }
+  .title h1 { font-size: 22px; }
+  .brief { gap: 8px; }
+  .brief-list { gap: 5px; margin-bottom: 6px; }
+  .brief-body p, .brief-checks { max-width: none; }
+  .brief .note { margin: 2px 0 4px; }
+  .brief-body { grid-template-columns: 30% 1fr; gap: 14px; }
+  .brief-body .board { padding: 0; }
+  .brief-body .board svg { max-height: 58mm; }
+  .brief-side, .brief-list li { break-inside: avoid; }
+  .habit-rank, .pin-dot, .floor { print-color-adjust: exact; }
+}

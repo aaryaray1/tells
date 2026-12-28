@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 export type Side = "attacker" | "defender";
 export type League = "VCT" | "Game Changers";
+export type Cutoffs = Partial<Record<League, string>>;
 export type Sample = { rounds: number; maps: number; first: string | null; last: string | null };
 export type Cell = { cx: number; cy: number; rounds: number };
 export type Choice = { id: string; name: string; rounds: number };
@@ -56,11 +57,14 @@ export type HabitTest = {
   gain: number;
   low: number;
   high: number;
+  leagueGain: number;
+  leagueLow: number;
+  leagueHigh: number;
 };
 
 export type Utility = {
   leagues: League[];
-  test: { cutoff: string; kinds: Record<string, Partial<Record<League, HabitTest>>> } | null;
+  test: { cutoffs: Cutoffs; kinds: Record<string, Partial<Record<League, HabitTest>>> } | null;
   sample: Sample;
   findings: (Finding | Uncompared)[];
   uncompared: number;
@@ -70,7 +74,7 @@ export type Utility = {
 };
 
 export type Holder = { player: string; name: string; agent: string; side: Side; rounds: number; won: number; maps: number };
-export type Phase = { player: string; side: Side; phase: number; rounds: number; forward: number };
+export type Phase = { player: string; side: Side; phase: number; rounds: number; maps: number; forward: number };
 
 export type OperatorProfile = {
   sample: Sample;
@@ -87,8 +91,16 @@ export type Lean = { lean: string; rounds: number; maps: number; othersRounds: n
 export type Method = "league" | "team" | "lean" | "general" | "table" | "model";
 export type SiteScore = Record<Method | "rounds" | "series" | "withPeers", number> & { correct: Record<Method, number>; leagues?: string[] };
 
+export type SiteTest = {
+  overall: SiteScore;
+  maps: Record<string, SiteScore>;
+  generalOverLeague: (Gap & { rounds: number; series: number; right: number; usual: number; maps: Record<string, number> }) | null;
+  tableOverGeneral: Gap;
+};
+
 export type SiteReads = {
   sample: Sample;
+  leagues: League[];
   at: number;
   sites: string[];
   planted: number;
@@ -98,12 +110,7 @@ export type SiteReads = {
   heat: Record<string, Cell[]>;
   heatSize: number;
   centres: Record<string, [number, number]>;
-  test: {
-    cutoff: string;
-    overall: SiteScore;
-    maps: Record<string, SiteScore>;
-    tableOverGeneral: { gain: number; low: number; high: number };
-  } | null;
+  test: { cutoffs: Cutoffs; leagues: Partial<Record<League, SiteTest>> } | null;
 };
 
 export type Counts = { hits: number; chances: number; rounds: number; maps: number; series: number; rate: number | null };
@@ -135,15 +142,17 @@ export type MirrorTest = {
   worstTeams: number;
   worstEarlier: number;
   worstLater: number;
+  behind: { teams: number; earlier: number; later: number; low: number; high: number } | null;
 };
 
 export type Mirror = {
   sample: Sample;
+  leagues: League[];
   metrics: MirrorMetric[];
   heatSize: number;
   tradeSeconds: number;
   earlySeconds: number;
-  test: { cutoff: string; metrics: Record<MirrorMetric["metric"], MirrorTest | null> } | null;
+  test: { cutoffs: Cutoffs; metrics: Record<MirrorMetric["metric"], Partial<Record<League, MirrorTest>>> } | null;
 };
 
 export type Tally = { rounds: number; maps: number; series: number };
@@ -186,6 +195,7 @@ export type AnswerTest = Plants & {
   readyGap: MapGap | null;
   moved: Movement;
   movedGap: MapGap | null;
+  brief: (Accuracy & Gap & { maps: Record<string, number> }) | null;
 };
 
 export type Answers = {
@@ -201,7 +211,51 @@ export type Answers = {
   reactSeconds: number;
   minPlants: number;
   minShare: number;
-  test: { cutoff: string; leagues: Record<string, AnswerTest> } | null;
+  test: { cutoffs: Cutoffs; leagues: Partial<Record<League, AnswerTest>> } | null;
+};
+
+export type Check = { name: string; league: League; status: "held" | "failed" | "untested" } & (
+  | { part: "habits"; test: HabitTest | null }
+  | { part: "sites"; test: SiteTest | null }
+  | { part: "smokes"; test: AnswerTest | null }
+  | { part: "fixes"; test: MirrorTest | null }
+);
+
+export type BriefOperator = {
+  rounds: number;
+  held: number;
+  maps: number;
+  sideMaps: number;
+  main: {
+    player: string; name: string; rounds: number; maps: number;
+    phases: { phase: number; rounds: number; maps: number; forward: number }[];
+  } | null;
+};
+
+export type Direction = {
+  against: { site: string; hits: number } | null;
+  lean: string; site: string; call: string | null; hits: number; rounds: number; maps: number; othersHits: number; othersRounds: number; othersMaps: number;
+};
+
+export type SmokeRead = Pick<Answer, "ability" | "agent" | "league" | "x" | "y" | "time" | "call" | "basis" | "theirs">;
+
+export type BriefHabit = Omit<Finding, "expected"> & { forecast: boolean; expected: number | null };
+
+export type BriefSide = { sample: Sample; habits: BriefHabit[]; operator: BriefOperator };
+
+export type BriefReport = {
+  leagues: League[];
+  ourLeagues: League[];
+  sides: { defender: BriefSide; attacker: BriefSide & { sites: Direction[]; smokes: SmokeRead[] } };
+  fixes: { metric: MirrorMetric["metric"]; matched: Counts; others: Counts; peers: number }[];
+  checks: Check[];
+  notes: ("unlabelled" | "sites" | "smokes")[];
+  minHeld: number;
+  minExpected: number;
+  minPeers: number;
+  plantFrom: number;
+  at: number;
+  centres: Record<string, [number, number]>;
 };
 
 export type EvidenceRow = {

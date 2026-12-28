@@ -2,13 +2,14 @@ import { useMemo } from "react";
 import type { Cell, Finding, MapShape } from "./api";
 import { findingKey } from "./format";
 
+type Placed = Pin & { atX: number };
 type Pin = { key: string; x: number; y: number; aim: [number, number] | null; label: string };
 
 type Props = {
   shape: MapShape;
   heat: Cell[];
   heatSize: number;
-  heatLabel: string;
+  heatLabel: string | null;
   findings?: Finding[];
   pins?: Pin[];
   selected?: string | null;
@@ -25,14 +26,25 @@ function boundsOf(path: string) {
   return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
 }
 
+function apart(marks: Pin[], gap: number, left: number, right: number) {
+  const placed: Placed[] = [];
+  for (const mark of marks) {
+    const free = (at: number) => at >= left && at <= right && !placed.some((p) => Math.hypot(p.atX - at, p.y - mark.y) < gap);
+    let x = mark.x;
+    for (let step = 0; step < 200 && !free(x); step++) x = mark.x + (step % 2 ? -1 : 1) * (Math.floor(step / 2) + 1) * (gap / 4);
+    placed.push({ ...mark, atX: x });
+  }
+  return placed;
+}
+
 export function Board({ shape, heat, heatSize, heatLabel, findings = [], pins, selected, onSelect, sites = {} }: Props) {
   const box = useMemo(() => boundsOf(shape.path), [shape.path]);
   const unit = Math.max(box.width, box.height) / 100;
   const pad = unit * 3;
   const most = Math.max(1, ...heat.map((c) => c.rounds));
-  const marks: Pin[] = pins ?? findings.map((f, i) => ({
+  const marks = apart(pins ?? findings.map((f, i) => ({
     key: findingKey(f), x: f.x, y: f.y, aim: f.aim, label: `Habit ${i + 1}: ${f.name}, ${f.abilityName}, ${f.hits} of ${f.rounds} rounds`,
-  }));
+  })), unit * 4, box.left, box.left + box.width);
   const ordered = marks.map((pin, i) => ({ pin, rank: i + 1, key: pin.key }));
   const front = ordered.sort((a, b) => Number(a.key === selected) - Number(b.key === selected) || b.rank - a.rank);
 
@@ -65,14 +77,22 @@ export function Board({ shape, heat, heatSize, heatLabel, findings = [], pins, s
         {Object.entries(sites).map(([name, [x, y]]) => (
           <text key={name} x={x} y={y} className="site-name" strokeWidth={unit} fontSize={unit * 7}>{name}</text>
         ))}
+        {front.map(({ pin: f, key }) => f.aim && (
+          <line key={`aim-${key}`} x1={f.x} y1={f.y} x2={f.x + f.aim[0] * unit * 5} y2={f.y + f.aim[1] * unit * 5}
+            className="pin-aim" strokeWidth={unit * 0.6} />
+        ))}
+        {front.map(({ pin: f, key }) => f.atX !== f.x && (
+          <g key={`from-${key}`} className="pin-from" strokeWidth={unit * 0.35}>
+            <line x1={f.x} y1={f.y} x2={f.atX} y2={f.y} />
+            <circle cx={f.x} cy={f.y} r={unit * 0.7} />
+          </g>
+        ))}
         {front.map(({ pin: f, rank, key }) => (
           <g
             key={key}
             className={key === selected ? "pin is-selected" : "pin"}
-            transform={`translate(${f.x} ${f.y})`}
-            role="button"
-            tabIndex={0}
-            aria-pressed={key === selected}
+            transform={`translate(${f.atX} ${f.y})`}
+            {...(onSelect ? { role: "button", tabIndex: 0, "aria-pressed": key === selected } : { role: "img" })}
             aria-label={f.label}
             onClick={() => onSelect?.(key)}
             onKeyDown={(e) => {
@@ -82,9 +102,6 @@ export function Board({ shape, heat, heatSize, heatLabel, findings = [], pins, s
             }}
           >
             <circle r={unit * 4} className="pin-target" />
-            {f.aim && (
-              <line x2={f.aim[0] * unit * 5} y2={f.aim[1] * unit * 5} className="pin-aim" strokeWidth={unit * 0.6} />
-            )}
             <circle r={unit * (key === selected ? 2.7 : 2.1)} className="pin-dot" strokeWidth={unit * 0.4} />
             <text textAnchor="middle" dominantBaseline="central" fontSize={unit * 2.4}>
               {rank}
@@ -92,10 +109,12 @@ export function Board({ shape, heat, heatSize, heatLabel, findings = [], pins, s
           </g>
         ))}
       </svg>
-      <figcaption>
-        <span className="heat-key" aria-hidden="true" />
-        {heatLabel}, from 1 round (light) to {most} (dark)
-      </figcaption>
+      {heatLabel && (
+        <figcaption>
+          <span className="heat-key" aria-hidden="true" />
+          {heatLabel}, from 1 round (light) to {most} (dark)
+        </figcaption>
+      )}
     </figure>
   );
 }

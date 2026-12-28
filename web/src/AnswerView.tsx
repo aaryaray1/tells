@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { apiUrl, useApi } from "./api";
-import type { Accuracy, Answer, Answers, AnswerTest, MapGap, MapShape, Movement, Plants, Readiness, Tally, Won } from "./api";
+import type { Accuracy, Answer, Answers, AnswerTest, League, MapGap, MapShape, Movement, Plants, Readiness, Tally, Won } from "./api";
 import { Board } from "./Board";
-import { capital, castTime, narrowed, percent, plural } from "./format";
+import { capital, castTime, narrowed, percent, plural, since } from "./format";
 
 const SHORT_LIST = 6;
 const THIN = 10;
@@ -120,11 +120,11 @@ function Score({ label, data }: { label: string; data: Accuracy }) {
   );
 }
 
-function Tested({ league, test: t }: { league: string; test: AnswerTest }) {
+function Tested({ league, test: t, date }: { league: League; test: AnswerTest; date?: string }) {
   return (
     <div>
       <p>
-        These are the reads this tab would have shown from earlier {league} matches, checked on later ones: {sizes(t)}.
+        These are the reads this tab would have shown from earlier {league} matches, checked on later ones ({since(date)}): {sizes(t)}.
         {t.planted > t.known && ` ${plural(t.planted - t.known, "plant")} had no recorded site and can't be scored.`}
       </p>
       <Score label="All plants" data={t.all} />
@@ -138,7 +138,20 @@ function Tested({ league, test: t }: { league: string; test: AnswerTest }) {
   );
 }
 
-function Checked({ test, leagues, narrow }: { test: Answers["test"]; leagues: string[]; narrow: boolean }) {
+function Warning({ test, leagues }: { test: Answers["test"]; leagues: League[] }) {
+  const weak = leagues.flatMap((league) => {
+    const found = test?.leagues[league];
+    return found && found.overUsual.low <= 0 ? [{ league, ...found.all }] : [];
+  });
+  return weak.map((w) => (
+    <p key={w.league} className="caution">
+      <strong>Don't lean on these in {w.league}.</strong> On later matches they named {w.right} of {plural(w.known, "site")} right. Always
+      saying the map's usual site got {w.usual}.
+    </p>
+  ));
+}
+
+function Checked({ test, leagues, narrow }: { test: Answers["test"]; leagues: League[]; narrow: boolean }) {
   if (!test) return <p className="note">The check on later matches hasn't been run for this data yet, so treat these reads as untested.</p>;
   const missing = leagues.filter((l) => !test.leagues[l]);
   return (
@@ -146,7 +159,10 @@ function Checked({ test, leagues, narrow }: { test: Answers["test"]; leagues: st
       <h2>Does this hold up?</h2>
       {narrow && <p><strong>Not tested with a player, agent, patch or lineup selected.</strong> These scores are for whole teams.</p>}
       {missing.length > 0 && <p><strong>Not tested on {missing.join(" or ")} matches.</strong></p>}
-      {Object.entries(test.leagues).map(([league, t]) => <Tested key={league} league={league} test={t} />)}
+      {leagues.map((league) => {
+        const found = test.leagues[league];
+        return found && <Tested key={league} league={league} test={found} date={test.cutoffs[league]} />;
+      })}
       <p className="note">
         This is exploratory. We settled on smokes, and on 2 or 3 defenders, after looking at these later matches. The defender counts show a
         link, not proof.
@@ -191,6 +207,7 @@ export function AnswerView({ filters, shape, us, usName }: {
             <p className="note">
               You need to spot who cast it and where. The smoke alone can mean different sites. A spot counts when one site got at least {percent(data.minShare)} of {data.minPlants} or more plants after it in this league. Smokes cast after the caster died are left out.
             </p>
+            {data.answers.length > 0 && <Warning test={data.test} leagues={data.leagues} />}
             <ol className="habits">
               {shown.map((a, i) => (
                 <AnswerRow key={keyOf(a)} data={a} rank={i + 1} total={data.sample.rounds} open={keyOf(a) === current}

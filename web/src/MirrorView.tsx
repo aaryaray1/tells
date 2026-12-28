@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { apiUrl, useApi } from "./api";
-import type { Brief, Comparison, Counts, MapShape, Mirror, MirrorMetric, MirrorTest } from "./api";
+import type { Brief, Comparison, Counts, League, MapShape, Mirror, MirrorMetric, MirrorTest } from "./api";
 import { Board } from "./Board";
-import { capital, leagueNote, percent, plural } from "./format";
+import { capital, leagueNote, narrowed, percent, plural } from "./format";
 
 const NAMES: Record<MirrorMetric["metric"], { title: string; heat: string }> = {
   untraded: { title: "Deaths nobody trades", heat: "Rounds with an untraded death here" },
@@ -82,8 +82,8 @@ function lasting(test: MirrorTest, unit: string) {
   return `Does it last? The ${test.worstTeams} lowest-ranked of ${test.teams} teams were ${versus(test.worstEarlier)} in earlier matches, and ${versus(test.worstLater)} in later ones. ${link(test)} All ${test.teams} teams: ${sizes(test.earlier, unit)} earlier, and ${sizes(test.later, unit)} later. ${leagueNote(test.leagues)} This is exploratory: the same later matches helped pick these measures.`;
 }
 
-function Metric({ data, map, open, onOpen, test, rule }: {
-  data: MirrorMetric; map: string; open: boolean; onOpen: () => void; test?: MirrorTest | null; rule: string;
+function Metric({ data, map, open, onOpen, tests, rule, narrow }: {
+  data: MirrorMetric; map: string; open: boolean; onOpen: () => void; tests: [League, MirrorTest | undefined][]; rule: string; narrow: boolean;
 }) {
   const words = NAMES[data.metric];
   const unit = data.metric === "unused" ? "ability" : "death";
@@ -106,9 +106,13 @@ function Metric({ data, map, open, onOpen, test, rule }: {
             <Breakdown caption={`Abilities lost most on ${capital(map)}, compared with others`} head="Ability" unit={unit}
               rows={data.abilities.map((a) => ({ ...a, key: a.ability, name: a.ability }))} />
           )}
-          <p className="note">
-            {test ? lasting(test, unit) : "Does it last? There is no check on later matches for this data yet."}
-          </p>
+          {narrow && <p className="note"><strong>Not tested with a player, agent, patch or lineup selected.</strong> The check below covers whole teams.</p>}
+          {tests.length > 0 && <p className="note">The check covers all maps and both sides together, not {capital(map)} alone.</p>}
+          {tests.map(([league, test]) => (
+            <p className="note" key={league}>
+              {test ? lasting(test, unit) : `Does it last? There is no check on later ${league} matches for this data yet.`}
+            </p>
+          ))}
         </div>
       )}
     </li>
@@ -156,7 +160,7 @@ export function MirrorView({ filters, shape, team }: {
             <ol className="reads">
               {metrics.map((m) => (
                 <Metric key={m.metric} data={m} map={shape.map} open={m === current} onOpen={() => setPicked(m.metric)}
-                  test={data.test?.metrics[m.metric]} rule={rules[m.metric]} />
+                  tests={data.leagues.map((l) => [l, data.test?.metrics[m.metric]?.[l]])} rule={rules[m.metric]} narrow={narrowed(filters)} />
               ))}
             </ol>
           </>

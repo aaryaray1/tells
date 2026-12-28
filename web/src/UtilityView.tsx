@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { apiUrl, useApi } from "./api";
 import type { EvidenceRow, Finding, HabitTest, League, MapShape, Utility } from "./api";
 import { Board } from "./Board";
-import { narrowed, capital, castTime, findingKey, percent, plural, sideName } from "./format";
+import { narrowed, capital, castTime, findingKey, percent, plural, sideName, since } from "./format";
 
 const KIND_NAMES: Record<string, string> = {
   placeable: "Traps and placeables",
@@ -93,12 +93,14 @@ function outcome(t: HabitTest) {
   const blend = t.low > 0 || t.high < 0
     ? `the forecast's squared error was ${range} than repeating the player's past rate`
     : "the forecast did no clearly better than repeating the player's past rate";
-  return t.league < t.blend ? `${blend}, but other players' rate alone was closer still, so treat these as history more than a forecast` : blend;
+  if (t.leagueLow > 0) return `${blend}, and ${percent(t.leagueGain)} lower than using other players' rate alone`;
+  if (t.leagueHigh < 0) return `${blend}, but other players' rate alone was closer still, so treat these as history more than a forecast`;
+  return `${blend}, but not clearly better than other players' rate alone, so treat these as history more than a forecast`;
 }
 
 function Checked({ test, leagues, kind, filters }: { test: Utility["test"]; leagues: League[]; kind: string; filters: Filters }) {
   if (!test) return <p className="note">The check on later matches hasn't been run for this data yet, so treat these forecasts as untested.</p>;
-  const scores = Object.entries(test.kinds[kind] ?? {}) as [League, HabitTest][];
+  const scores = (Object.entries(test.kinds[kind] ?? {}) as [League, HabitTest][]).filter(([league]) => leagues.includes(league));
   const missing = leagues.filter((l) => !scores.some(([tested]) => tested === l));
   return (
     <p className="note">
@@ -108,7 +110,7 @@ function Checked({ test, leagues, kind, filters }: { test: Utility["test"]; leag
       {scores.length > 0 && (narrowed(filters) || !filters.side) && "The check covers whole teams, one side at a time. "}
       {scores.map(([league, t]) => (
         <span key={league}>
-          On later {league} matches, {outcome(t)}. That covers {plural(t.habits, "habit")} by {plural(t.players, "player")},
+          On later {league} matches ({since(test.cutoffs[league])}), {outcome(t)}. That covers {plural(t.habits, "habit")} by {plural(t.players, "player")},
           {" "}in {plural(t.rounds, "player round")} from {plural(t.series, "series", "series")}.{" "}
         </span>
       ))}
