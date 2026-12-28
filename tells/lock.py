@@ -1,11 +1,10 @@
 import errno
 import os
+import sys
 import time
 from contextlib import contextmanager
 
 from tells.config import CACHE_DIR
-
-HELD = "TELLS_SETUP_HELD"
 
 
 def claim(file):
@@ -26,13 +25,10 @@ def claim(file):
 
 
 @contextmanager
-def alone(folder=CACHE_DIR):
-    """Lets one process at a time write to the cache. Steps started by the holder go straight through."""
-    if os.environ.get(HELD):
-        yield
-        return
+def alone(job, folder=CACHE_DIR):
+    """Lets one process at a time do a job. A setup and the steps that write files hold separate locks."""
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / "setup.lock"
+    path = folder / f"{job}.lock"
     try:
         path.touch()
     except OSError as problem:
@@ -41,11 +37,7 @@ def alone(folder=CACHE_DIR):
         told = False
         while not claim(file):
             if not told:
-                print("Another window is preparing the matches. Waiting for it", flush=True)
+                print("Another window is preparing the matches. Waiting for it", file=sys.stderr, flush=True)
             told = True
             time.sleep(0.5)
-        os.environ[HELD] = "1"
-        try:
-            yield
-        finally:
-            del os.environ[HELD]
+        yield

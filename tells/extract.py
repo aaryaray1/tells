@@ -1,18 +1,17 @@
 import argparse
 import bisect
-import csv
 import hashlib
 import json
 import os
-import re
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 import pandas as pd
 
-from tells.config import CACHE_DIR, DATA_DIR, ROOT
+from tells.config import CACHE_DIR, ROOT
 from tells.feed import read_lines, seconds
 from tells.lock import alone
+from tells.manifest import series_jobs
 from tells.replay import replays
 
 TABLES = ("games", "rounds", "players", "positions", "kills", "revives", "casts", "items", "checks", "dropped")
@@ -20,13 +19,14 @@ SOURCES = ("feed.py", "replay.py", "extract.py")
 
 
 def fingerprint(*inputs):
+    """Names the extraction code and the exact contents of the files a series is made from."""
     digest = hashlib.sha256()
     for name in SOURCES:
         digest.update((ROOT / "tells" / name).read_bytes())
     for path in inputs:
-        if path and path.exists():
-            info = path.stat()
-            digest.update(f"{path.name}:{info.st_size}:{info.st_mtime_ns}".encode())
+        if path:
+            with open(path, "rb") as file:
+                digest.update(f"{path.name}:{hashlib.file_digest(file, 'sha256').hexdigest()}".encode())
     return digest.hexdigest()
 
 
@@ -50,7 +50,7 @@ def finished(out_dir, series_id):
 
 def supplement_index(path):
     matched, extra = {}, []
-    if path is None or not path.exists():
+    if path is None:
         return matched, extra
     for cast in read_lines(path):
         if cast["in_grid"]:
@@ -197,23 +197,12 @@ def run_one(series_id, feed_path, supplement_path, out_dir):
     return series_id
 
 
-def series_jobs(limit=None):
-    with open(DATA_DIR / "val" / "series.csv", newline="", encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
-    for row in rows:
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", row["series_id"]):
-            raise ValueError(f"Series id {row['series_id']!r} can't be used as a file name")
-    for row in rows[:limit]:
-        extra = row["ability_supplement"]
-        yield row["series_id"], DATA_DIR / row["file"], DATA_DIR / extra if extra else None
-
-
 def main():
     parser = argparse.ArgumentParser(description="Extract rounds from the match feeds into .cache")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     args = parser.parse_args()
-    with alone():
+    with alone("writer"):
         failed = extract_all(args.limit, args.workers)
     raise SystemExit(bool(failed))
 

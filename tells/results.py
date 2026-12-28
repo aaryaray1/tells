@@ -9,18 +9,10 @@ from tells.config import CACHE_DIR, ROOT
 
 FILES = {
     "habits": ("habit_test.json", ("backtest.py", "habits.py", "scout.py", "store.py")),
-    "sites": ("site_test.json", ("backtest.py", "habits.py", "sites.py", "store.py")),
-    "answers": ("answer_test.json", ("answers.py", "backtest.py", "sites.py", "store.py")),
+    "sites": ("site_test.json", ("backtest.py", "habits.py", "scout.py", "sites.py", "store.py")),
+    "answers": ("answer_test.json", ("answers.py", "backtest.py", "scout.py", "sites.py", "store.py")),
     "mirror": ("mirror_test.json", ("backtest.py", "mirror.py", "sites.py", "store.py")),
 }
-PARTS = {
-    "habits": ("cutoffs", "weights", "kinds", "brief"), "sites": ("cutoffs", "leagues"),
-    "answers": ("cutoffs", "leagues"), "mirror": ("cutoffs", "metrics"),
-}
-
-
-def whole(result, name):
-    return isinstance(result, dict) and all(isinstance(result.get(part), dict) for part in PARTS[name])
 
 
 def version(con, name):
@@ -31,9 +23,19 @@ def version(con, name):
     return digest.hexdigest()
 
 
+def seal(result):
+    """Sums up a whole result, so any damage to the saved file shows."""
+    return hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+
+
+def sealed(con, name, result):
+    plain = json.loads(json.dumps(result | {"version": version(con, name)}, allow_nan=False))
+    return plain | {"seal": seal(plain)}
+
+
 def save(con, name, result, folder=CACHE_DIR):
     path = folder / FILES[name][0]
-    text = json.dumps(result | {"version": version(con, name)}, indent=1, allow_nan=False)
+    text = json.dumps(sealed(con, name, result), indent=1)
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=folder, prefix=path.stem, suffix=".new", delete=False) as file:
         fresh = Path(file.name)
         file.write(text)
@@ -44,12 +46,13 @@ def save(con, name, result, folder=CACHE_DIR):
 
 
 def current(con, name, folder=CACHE_DIR):
-    """Returns the saved result, or nothing when it came from other data or code."""
+    """Returns the saved result, or nothing when it is damaged or came from other data or code."""
     path = folder / FILES[name][0]
     if not path.exists():
         return None
     try:
         result = json.loads(path.read_text(encoding="utf-8"))
-        return result if whole(result, name) and result.get("version") == version(con, name) else None
+        intact = isinstance(result, dict) and result.pop("seal", None) == seal(result)
+        return result if intact and result["version"] == version(con, name) else None
     except (duckdb.CatalogException, ValueError):
         return None

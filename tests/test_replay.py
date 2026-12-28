@@ -1,3 +1,4 @@
+import os
 from datetime import UTC, datetime
 
 import pytest
@@ -255,7 +256,9 @@ def test_marker_goes_stale_when_an_input_changes(tmp_path):
     source.write_bytes(b"one")
     before = fingerprint(source, None)
     assert fingerprint(source, None) == before
-    source.write_bytes(b"longer")
+    made = source.stat()
+    source.write_bytes(b"two")
+    os.utime(source, ns=(made.st_atime_ns, made.st_mtime_ns))
     assert fingerprint(source, None) != before
 
 
@@ -279,6 +282,7 @@ def test_a_series_is_extracted_again_when_one_of_its_files_is_gone(tmp_path, mon
     runs = []
     monkeypatch.setattr(extract, "extract_series", lambda *_: runs.append(1) or {"kills": [{"t": 1}], "revives": []})
     (tmp_path / "kills").mkdir()
+    (tmp_path / "feed").touch()
     job = ("s", tmp_path / "feed", None, tmp_path)
     extract.run_one(*job)
     extract.run_one(*job)

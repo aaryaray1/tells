@@ -136,7 +136,7 @@ def build(con, tables_dir, data_dir):
 
 
 def main():
-    with alone():
+    with alone("writer"):
         publish()
 
 

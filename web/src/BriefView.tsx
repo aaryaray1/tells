@@ -61,7 +61,7 @@ function OperatorLine({ data, side, least }: { data: BriefOperator; side: string
       <strong>{data.main.name}</strong> is the main Operator player, with {data.main.rounds} of the team's {data.held} Operator rounds, over {plural(data.main.maps, "map")}.{" "}
       {forward.length > 0 ? `Share of rounds seen forward: ${forward.join(", ")}.` : "The data has no positions for those rounds."}
       <small>All maps: {data.rounds} {sideName(side)} rounds over {plural(data.sideMaps, "map")}. An Operator in {plural(data.held, "round")}, over {plural(data.maps, "map")}. Forward means two recorded
-        positions in ground the other side usually walks early. Only rounds where the player moved in that part of the round count. This is their record, not a forecast.</small>
+        positions in ground the other side usually walks early. Each share counts rounds with at least one recorded position in that part of the round. This is their record, not a forecast.</small>
     </p>
   );
 }
@@ -144,7 +144,7 @@ function proof(c: Check) {
     }
     case "fixes": {
       const b = c.test.behind;
-      return b ? `${plural(b.teams, "team")} that trailed others earlier still trailed by ${points(b.later)} points on average later (likely ${points(b.low)} to ${points(b.high)}), over ${plural(b.series, "later series", "later series")}. Exploratory, since we picked the measure after seeing these matches` : "";
+      return b ? `${plural(b.teams, "team")} that trailed others earlier still trailed by ${points(b.later)} points on average later (likely ${points(b.low)} to ${points(b.high)}), over ${c.name === "unused" ? plural(b.chances, "ability", "abilities") : plural(b.chances, "death")} in ${plural(b.rounds, "round")} and ${plural(b.series, "later series", "later series")}. Exploratory, since we picked the measure after seeing these matches` : "";
     }
   }
 }

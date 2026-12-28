@@ -44,9 +44,11 @@ def test_a_damaged_result_counts_as_missing(con, tmp_path, text):
 
 
 @pytest.mark.parametrize("name", results.FILES)
-def test_a_result_missing_a_part_counts_as_missing(con, tmp_path, name):
-    full = {part: {} for part in results.PARTS[name]}
-    results.save(con, name, full, tmp_path)
-    assert results.current(con, name, tmp_path)
-    results.save(con, name, full | {results.PARTS[name][-1]: None}, tmp_path)
-    assert results.current(con, name, tmp_path) is None
+def test_a_result_damaged_anywhere_counts_as_missing(con, tmp_path, name):
+    results.save(con, name, {"weights": {"placeable": {"VCT": 4.0}}, "leagues": {}}, tmp_path)
+    assert results.current(con, name, tmp_path)["weights"] == {"placeable": {"VCT": 4.0}}
+    path = tmp_path / results.FILES[name][0]
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    for damaged in (saved | {"weights": {"placeable": None}}, {k: v for k, v in saved.items() if k != "leagues"}, saved | {"seal": None}):
+        path.write_text(json.dumps(damaged), encoding="utf-8")
+        assert results.current(con, name, tmp_path) is None

@@ -142,7 +142,7 @@ export type MirrorTest = {
   worstTeams: number;
   worstEarlier: number;
   worstLater: number;
-  behind: { teams: number; series: number; earlier: number; later: number; low: number; high: number } | null;
+  behind: { teams: number; series: number; rounds: number; chances: number; earlier: number; later: number; low: number; high: number } | null;
 };
 
 export type Mirror = {

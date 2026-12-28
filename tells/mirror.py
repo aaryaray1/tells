@@ -212,11 +212,8 @@ def persistence(table, cut, least=MIN_TEAM_CHANCES, draws=1000, seed=0, **peers)
     both = pd.concat(parts, axis=1, join="inner", keys=["earlier", "later"])
     if len(both) < 8 or both.round(9).nunique().min() < 2:
         return None
-    values = both.to_numpy()
-    picks = np.random.default_rng(seed).integers(0, len(both), (draws, len(both)))
-    with np.errstate(invalid="ignore", divide="ignore"):
-        redrawn = np.array([np.corrcoef(values[p].T)[0, 1] for p in picks])
-    low, high = np.percentile(redrawn[np.isfinite(redrawn)], [2.5, 97.5])
+    drawn = both.round(9).to_numpy()[np.random.default_rng(seed).integers(0, len(both), (draws, len(both)))]
+    low, high = np.percentile([linked(teams) for teams in drawn], [2.5, 97.5])
     worst = both[both.earlier >= both.earlier.quantile(0.75)]
     earlier, later = (half[half.team.isin(both.index)] for half in halves)
     return {"teams": len(both), "leagues": sorted(later.league.unique()),
@@ -224,6 +221,11 @@ def persistence(table, cut, least=MIN_TEAM_CHANCES, draws=1000, seed=0, **peers)
             "correlation": float(both.earlier.corr(both.later)), "low": float(low), "high": float(high),
             "worstTeams": len(worst), "worstEarlier": float(worst.earlier.mean()), "worstLater": float(worst.later.mean()),
             "behind": still_behind(both, halves[1])}
+
+
+def linked(teams):
+    """Correlates earlier with later gaps. A draw where either never varies shows no link, so it counts as zero."""
+    return 0.0 if np.ptp(teams, axis=0).min() < 1e-9 else np.corrcoef(teams.T)[0, 1]
 
 
 def still_behind(both, later_half, draws=2000, seed=0):

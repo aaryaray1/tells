@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tells import sites
+from tells import backtest, sites
 from tells.scout import Filters
 
 CENTRES = {"A": (0, 0), "B": (1000, 0)}
@@ -178,6 +178,7 @@ def test_run_scores_each_league_after_its_own_date(monkeypatch):
     con.execute("create table kills as select *, 5.0 as t, 'x1' as victim from seed where i < 0")
     monkeypatch.setattr(sites, "MIN_TRAIN", 20)
     monkeypatch.setattr(sites, "MIN_PEERS", 5)
+    monkeypatch.setattr(backtest, "MIN_MAP_ROUNDS", 20)
     result = sites.run(con)
     assert result["cutoffs"] == {"Game Changers": "2026-02-20", "VCT": "2026-01-21"}
     for league, rounds in (("Game Changers", 10), ("VCT", 10)):
@@ -185,6 +186,20 @@ def test_run_scores_each_league_after_its_own_date(monkeypatch):
         assert test["overall"]["leagues"] == test["maps"]["ascent"]["leagues"] == [league]
         assert test["overall"]["correct"]["lean"] == test["overall"]["rounds"] == rounds
         assert test["generalOverLeague"]["maps"] == {"ascent": rounds}
+    monkeypatch.setattr(backtest, "MIN_MAP_ROUNDS", 60)
+    hidden = sites.run(con)["leagues"]["VCT"]
+    assert (hidden["overall"]["rounds"], hidden["generalOverLeague"]) == (10, None)
+
+
+def test_the_usual_site_counts_plants_without_readable_positions(monkeypatch):
+    con = database()
+    con.execute("delete from positions")
+    assert len(sites.late_plants(con, "ascent")) > 0
+    assert sites.early_reads(con, "ascent")[0].empty
+    train = pd.DataFrame({"series": range(20), "session": 1, "game": "1", "team": ["x", "y"] * 10, "lean": ["A", "B"] * 10, "site": ["A", "A", "B"] * 6 + ["A", "A"], "mean_A": range(20)})
+    known = pd.DataFrame({"team": ["x"] * 30, "site": ["B"] * 30})
+    picks = sites.forecast(train, train, ["A", "B"], pd.concat([train, known]))
+    assert set(picks.league) == {"B"}
 
 
 def test_a_team_new_to_the_map_is_not_scored_as_a_brief_call(monkeypatch):
@@ -194,10 +209,10 @@ def test_a_team_new_to_the_map_is_not_scored_as_a_brief_call(monkeypatch):
     rows = [{"series": f"s{i}", "session": 1, "game": "1", "round": 1, "team": "new" if i >= 45 else "old", "circuit": "VCT",
              "site": "AB"[i % 2], "lean": "AB"[i % 2], "mean_A": i % 2, "series_began": day + pd.Timedelta(days=i),
              "series_ended": day + pd.Timedelta(days=i)} for i in range(50)]
-    test = sites.run_league({"ascent": pd.DataFrame(rows)}, "VCT", day + pd.Timedelta(days=40), {("ascent", "other"), ("ascent", "old")})
+    test = sites.run_league({"ascent": pd.DataFrame(rows)}, {"ascent": pd.DataFrame(rows)}, "VCT", day + pd.Timedelta(days=40), {("ascent", "other"), ("ascent", "old")})
     assert (test["overall"]["rounds"], test["generalOverLeague"]) == (10, None)
     rows = [r | {"team": "peer"} if i < 20 else r for i, r in enumerate(rows)]
-    test = sites.run_league({"ascent": pd.DataFrame(rows)}, "VCT", day + pd.Timedelta(days=40), {("ascent", "old")})
+    test = sites.run_league({"ascent": pd.DataFrame(rows)}, {"ascent": pd.DataFrame(rows)}, "VCT", day + pd.Timedelta(days=40), {("ascent", "old")})
     assert test["generalOverLeague"]["rounds"] == 5
 
 
@@ -218,7 +233,7 @@ def test_forecast_never_reads_the_later_sites():
     frame = frame.assign(site=frame.lean, series="s", session=1, game="1")
     frame["mean_A"] = (frame.lean == "B").astype(float)
     train, test = frame[:60], frame[60:]
-    first = sites.forecast(train, test, ["A", "B"])
-    flipped = sites.forecast(train, test.assign(site=test.site.map({"A": "B", "B": "A"})), ["A", "B"])
+    first = sites.forecast(train, test, ["A", "B"], train)
+    flipped = sites.forecast(train, test.assign(site=test.site.map({"A": "B", "B": "A"})), ["A", "B"], train)
     assert (first.model == test.lean).all()
     pd.testing.assert_frame_equal(first[list(sites.FORECASTS)], flipped[list(sites.FORECASTS)])

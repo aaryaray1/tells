@@ -11,6 +11,7 @@ from tells import api
 from tells.config import CACHE_DIR, DATA_DIR
 from tells.extract import fingerprint, series_jobs
 from tells.lock import alone
+from tells.manifest import has_data
 from tells.results import FILES, current
 from tells.store import DB_PATH, FORMAT, connect, generation
 
@@ -38,10 +39,6 @@ def built_from(path):
 
 def stale(con):
     return [name for name in FILES if current(con, name) is None]
-
-
-def has_data():
-    return (DATA_DIR / "val" / "series.csv").exists()
 
 
 def outdated(tables):
@@ -94,7 +91,7 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     if args.step == "setup" or not ready():
-        with alone():
+        with alone("setup"):
             if args.step == "setup" or not ready():
                 prepare()
     if args.step == "serve":

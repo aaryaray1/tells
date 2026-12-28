@@ -1,9 +1,12 @@
+import sys
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 
 import duckdb
 import pandas as pd
 import pytest
 
+from tells import backtest
 from tells.backtest import (
     WEIGHTS,
     bands,
@@ -332,3 +335,24 @@ def test_a_loss_to_an_exact_past_rate_is_still_scored():
     result = by_league(pd.DataFrame([row | {"player": f"p{i}", "held": [f"g{i}"]} for i in range(5)]))["VCT"]
     assert (result["gain"], result["players"], result["series"]) == (None, 5, 5)
     assert result["high"] < 0
+
+
+def test_the_whole_check_saves_when_a_past_rate_was_exactly_right(backtest_db, monkeypatch, capsys):
+    con, saved = backtest_db, {}
+    for player in ("alpha", "bravo", "charlie"):
+        for number in range(1, 41):
+            add_round(con, player, number, number)
+            if player == "alpha":
+                add_casts(con, player, number)
+    con.execute("alter table round_info add column map varchar default 'Map'")
+    monkeypatch.setattr(backtest, "connect", lambda: nullcontext(con))
+    monkeypatch.setattr(backtest, "save", lambda con, name, result: saved.update(result))
+    monkeypatch.setattr(sys, "argv", ["backtest"])
+    monkeypatch.setattr(backtest, "MIN_MAP_ROUNDS", 60)
+    backtest.main()
+    assert saved["brief"]["placeable"]["VCT"]["gain"] is None
+    assert saved["kinds"]["placeable"]["VCT"]["raw"] == 0
+    assert "'gain': None" in capsys.readouterr().out
+    monkeypatch.setattr(backtest, "MIN_MAP_ROUNDS", 200)
+    backtest.main()
+    assert saved["brief"]["placeable"] == saved["kinds"]["placeable"] == {}

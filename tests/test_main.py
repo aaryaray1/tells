@@ -8,6 +8,7 @@ import duckdb
 import pytest
 
 from tells import __main__ as launcher
+from tells import manifest
 from tells.lock import alone
 
 
@@ -17,7 +18,8 @@ def launch(tmp_path, monkeypatch):
     cache = tmp_path / "cache"
     site = tmp_path / "screens"
     (data / "val").mkdir(parents=True)
-    (data / "val" / "series.csv").write_text("series_id\n", encoding="utf-8")
+    (data / "val" / "series.csv").write_text("series_id,file,ability_supplement\ns1,val/feed,\n", encoding="utf-8")
+    (data / "val" / "feed").touch()
     cache.mkdir()
     site.mkdir()
     (site / "index.html").touch()
@@ -35,6 +37,7 @@ def launch(tmp_path, monkeypatch):
         original_run=launcher.run,
     )
     monkeypatch.setattr(launcher, "DATA_DIR", data)
+    monkeypatch.setattr(manifest, "DATA_DIR", data)
     monkeypatch.setattr(launcher, "CACHE_DIR", cache)
     monkeypatch.setattr(launcher, "DB_PATH", state.db)
     monkeypatch.setattr(launcher.api, "SITE", site)
@@ -57,7 +60,7 @@ def launch(tmp_path, monkeypatch):
     monkeypatch.setattr(launcher, "generation", generation)
     state.really_outdated = launcher.outdated
     monkeypatch.setattr(launcher, "outdated", lambda tables: False)
-    monkeypatch.setattr(launcher, "alone", lambda: alone(cache))
+    monkeypatch.setattr(launcher, "alone", lambda job: alone(job, cache))
     monkeypatch.setattr(launcher, "current", current)
     monkeypatch.setattr(launcher.threading, "Thread", thread)
     monkeypatch.setattr(launcher.uvicorn, "run", lambda *args, **kwargs: state.servers.append((args, kwargs)))
@@ -260,9 +263,10 @@ def test_an_older_database_is_not_served_without_the_match_files(launch, monkeyp
     assert launch.runs == launch.servers == []
 
 
-def test_a_finished_database_is_served_without_the_match_files(launch, monkeypatch):
+@pytest.mark.parametrize("removed", ["series.csv", "feed"])
+def test_a_finished_database_is_served_without_the_match_files(launch, monkeypatch, removed):
     make_database(launch.db, "old-build")
-    (launch.data / "val" / "series.csv").unlink()
+    (launch.data / "val" / removed).unlink()
     monkeypatch.setattr(sys, "argv", ["tells"])
 
     launcher.main()

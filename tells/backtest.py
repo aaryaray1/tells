@@ -5,7 +5,7 @@ import pandas as pd
 
 from tells.habits import PRIOR_ROUNDS, expected_rate
 from tells.results import save
-from tells.scout import MAX_FINDINGS, MIN_EXPECTED, MIN_PEER_ROUNDS, MOST_HABITS, ranking
+from tells.scout import MAX_FINDINGS, MIN_EXPECTED, MIN_MAP_ROUNDS, MIN_PEER_ROUNDS, MOST_HABITS, ranking
 from tells.store import LEAGUE, connect
 
 SETUP = "player, team, league, agent, map, side, ability"
@@ -72,6 +72,12 @@ def cutoffs(con, share=SHARE):
     """Gives each league its own test date, since their seasons end months apart."""
     query = f"select {LEAGUE} as league, quantile_disc(began, $s) from round_info group by league order by league"
     return dict(con.execute(query, {"s": share}).fetchall())
+
+
+def open_maps(con, cut):
+    """Lists the maps a coach could have picked before a date."""
+    query = f"with spans as ({SPANS}) select map from round_info join spans using (series) where series_ended < $cut group by map having count(*) >= $least"
+    return {name for (name,) in con.execute(query, {"cut": cut, "least": MIN_MAP_ROUNDS}).fetchall()}
 
 
 def dates(cuts):
@@ -185,6 +191,11 @@ def by_league(frame, weight=PRIOR_ROUNDS, later=LATER):
     return {league: test for league, test in found.items() if test}
 
 
+def brief_numbers(found):
+    """Shortens a result for printing. A share is missing when the rival was exactly right."""
+    return {k: v if v is None else round(float(v), 4) for k, v in (found or {}).items()}
+
+
 def main():
     parser = argparse.ArgumentParser(description="Do habits from earlier matches hold in later ones?")
     parser.add_argument("--cell", type=int, default=1000)
@@ -195,26 +206,27 @@ def main():
         screen, weights, printed = ({kind: {} for kind in KINDS} for _ in range(3))
         for league, cut in cuts.items():
             print(f"\n{league}, tested on matches from {cut.date()}")
-            seen = []
+            seen, maps = [], open_maps(con, cut)
             for kind in (*KINDS, "operator"):
                 every = habits(con, kind, cut, args.cell)
                 frame = every[every.league == league]
                 print(f"\n{kind}")
                 print(bands(frame).round(3).to_string(index=False))
-                print("all strong habits", {k: round(float(v), 4) for k, v in (errors(frame) or {}).items()})
+                print("all strong habits", brief_numbers(errors(frame)))
                 if kind in KINDS:
                     past = habits(con, kind, tuning_date(con, league, cut, args.share), args.cell, until=cut)
                     weights[kind][league] = best_weight(past[past.league == league])
                     shown = habits(con, kind, cut, args.cell, later=0)
-                    screen[kind] |= by_league(shown[shown.league == league], weights[kind][league])
-                    seen.append(shown[shown.league == league].assign(kind=kind, weight=weights[kind][league]))
-                    print("forecast on screen", {k: round(v, 4) for k, v in screen[kind].get(league, {}).items()})
+                    shown = shown[(shown.league == league) & shown["map"].isin(maps)]
+                    screen[kind] |= by_league(shown, weights[kind][league])
+                    seen.append(shown.assign(kind=kind, weight=weights[kind][league]))
+                    print("forecast on screen", brief_numbers(screen[kind].get(league)))
             chosen = forecast_in_brief(pd.concat(seen, ignore_index=True))
             for kind in KINDS:
                 found = scored(chosen[chosen.kind == kind], weights[kind][league])
                 if found:
                     printed[kind][league] = found
-                print("forecast in the brief", kind, {k: round(v, 4) for k, v in (found or {}).items()})
+                print("forecast in the brief", kind, brief_numbers(found))
         if args.cell == 1000 and args.share == SHARE:
             save(con, "habits", {"cutoffs": dates(cuts), "weights": weights, "kinds": screen, "brief": printed})
 

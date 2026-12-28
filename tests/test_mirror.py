@@ -214,6 +214,16 @@ def test_persistence_keeps_the_two_halves_apart():
     assert mirror.persistence(frame(*groups[:6]), cut, least=10, matches=1) is None
 
 
+def test_one_unusual_team_is_not_enough_evidence_that_weaknesses_last():
+    groups = []
+    for i in range(8):
+        bad = 9 if i == 0 else 2
+        groups += [(f"t{i}", f"a{i}", "2026-01-01", bad, 10), (f"t{i}", f"b{i}", "2026-03-01", bad, 10)]
+    found = mirror.persistence(frame(*groups), pd.Timestamp("2026-02-01", tz="UTC"), least=10, matches=1)
+    assert found["correlation"] == pytest.approx(1)
+    assert found["low"] == 0
+
+
 def test_each_league_is_checked_from_its_own_date():
     groups = [(f"t{i}", f"{half}{i}", day, i, 10) for i in range(10) for half, day in (("a", "2026-01-01"), ("b", "2026-03-01"))]
     vct = frame(*groups)

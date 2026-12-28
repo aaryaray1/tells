@@ -31,11 +31,13 @@ type Box = ReturnType<typeof boundsOf>;
 function apart(marks: Pin[], gap: number, box: Box) {
   const placed: Placed[] = [];
   for (const mark of marks) {
+    const x0 = Math.min(Math.max(mark.x, box.left), box.left + box.width);
+    const y0 = Math.min(Math.max(mark.y, box.top), box.top + box.height);
     const around = (from: number, step: number, low: number, high: number) => Array.from({ length: 200 }, (_, i) =>
-      from + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * step).filter((v) => v === from || (v >= low && v <= high));
-    const spots = around(mark.y, gap, box.top, box.top + box.height).flatMap((y) =>
-      around(mark.x, gap / 4, box.left, box.left + box.width).map((x) => ({ x, y })));
-    const spot = spots.find(({ x, y }) => !placed.some((p) => Math.hypot(p.atX - x, p.atY - y) < gap)) ?? mark;
+      from + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * step).filter((v) => v >= low && v <= high);
+    const spots = around(y0, gap, box.top, box.top + box.height).flatMap((y) =>
+      around(x0, gap / 4, box.left, box.left + box.width).map((x) => ({ x, y })));
+    const spot = spots.find(({ x, y }) => !placed.some((p) => Math.hypot(p.atX - x, p.atY - y) < gap)) ?? { x: x0, y: y0 };
     placed.push({ ...mark, atX: spot.x, atY: spot.y });
   }
   return placed;

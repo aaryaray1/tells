@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from tells.abilities import describe
-from tells.backtest import SPANS, cutoffs, dates
+from tells.backtest import SPANS, cutoffs, dates, open_maps
 from tells.results import save
 from tells.scout import leagues_played, sample
 from tells.sites import SITES, label_sites, split
@@ -306,7 +306,7 @@ def run(con, smokes, cuts):
     """Shows a coach only what earlier matches gave, then scores those calls on later matches, per league."""
     out = {}
     for league, cut in cuts.items():
-        train, test = split(smokes[smokes.league == league], cut)
+        train, test = split(smokes[(smokes.league == league) & smokes["map"].isin(open_maps(con, cut))], cut)
         earlier = called(train, calls(train))
         table = earlier[[*SPOT, "call"]].drop_duplicates()
         rows = called(test, table).merge(trusted(earlier), on=[*SPOT, "team"]).join(usual_sites(con, cut), on=["league", "map"])

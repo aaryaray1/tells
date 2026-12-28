@@ -2,7 +2,7 @@ import duckdb
 import pandas as pd
 import pytest
 
-from tells import answers
+from tells import answers, backtest
 from tells.scout import Filters
 from tells.sites import SITES
 
@@ -166,7 +166,8 @@ def test_the_gap_counts_only_maps_with_both_groups():
     assert (gap["chosen"]["rounds"], gap["rest"]["rounds"]) == (6, 7)
 
 
-def test_run_scores_only_calls_the_tab_would_have_shown(con):
+def test_run_scores_only_calls_the_tab_would_have_shown(con, monkeypatch):
+    monkeypatch.setattr(backtest, "MIN_MAP_ROUNDS", 30)
     for i in range(12):
         add_round(con, f"early{i}", day=f"2026-01-{i + 1:02}")
     for i in range(20):
@@ -181,6 +182,8 @@ def test_run_scores_only_calls_the_tab_would_have_shown(con):
     assert result["all"] == {"known": 3, "series": 3, "right": 1, "usual": 2}
     assert (result["early"]["known"], result["early"]["right"]) == (2, 0)
     assert (result["readiness"]["ready"]["held"], result["readiness"]["few"]["rounds"]) == (3, 1)
+    monkeypatch.setattr(backtest, "MIN_MAP_ROUNDS", 33)
+    assert answers.run(con, answers.load(con), {"VCT": CUT})["leagues"] == {}
 
 
 def test_report_separates_the_opponent_from_others_and_from_us(con):

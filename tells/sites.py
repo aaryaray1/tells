@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier
 
-from tells.backtest import SPANS, cutoffs, dates
+from tells.backtest import SPANS, cutoffs, dates, open_maps
 from tells.habits import expected_rate
 from tells.results import save
 from tells.scout import ROUND_KEY, leagues_played, rows, sample
@@ -106,13 +106,17 @@ def early_shape(spots, casts, centres):
     return shape
 
 
+def late_plants(con, name, at=READ_AT):
+    """Returns every plant after the read with its site, whether or not the attackers' spots are known."""
+    plants = con.execute(PLANTS, {"map": name, "at": at, "gap": PLANT_GAP}).df()
+    return plants.assign(site=label_sites(plants, SITES[name], "plant_x", "plant_y") if len(plants) else [])
+
+
 def early_reads(con, name, at=READ_AT):
     """Returns planted rounds with their site and early shape, and the attackers' spots behind them."""
-    centres = SITES[name]
-    plants = con.execute(PLANTS, {"map": name, "at": at, "gap": PLANT_GAP}).df()
+    centres, plants = SITES[name], late_plants(con, name, at)
     if plants.empty:
-        return plants.assign(site=[], lean=[]), pd.DataFrame(columns=[*ROUND, "player", "x", "y"])
-    plants["site"] = label_sites(plants, centres, "plant_x", "plant_y")
+        return plants.assign(lean=[]), pd.DataFrame(columns=[*ROUND, "player", "x", "y"])
     spots = con.execute(SPOTS, {"map": name, "at": at}).df()
     casts = con.execute(CASTS, {"map": name, "at": at}).df()
     return plants.merge(early_shape(spots, casts, centres), left_on=ROUND, right_index=True), spots
@@ -180,10 +184,10 @@ def squared_error(shares, actual):
     return sum((share - (site == actual)) ** 2 for site, share in shares.items())
 
 
-def forecast(train, test, sites):
-    """Predicts each later round's site using earlier rounds only."""
-    league = favourite(train, sites[0])
-    teams = {t: favourite(g, league) for t, g in train.groupby("team")}
+def forecast(train, test, sites, plants):
+    """Predicts each later round's site using earlier rounds only. The usual sites come from every earlier plant."""
+    league = favourite(plants, sites[0])
+    teams = {t: favourite(g, league) for t, g in plants.groupby("team")}
     overall = {s: float((train.site == s).mean()) for s in sites}
     tables, general, peers, made = {}, {}, {}, {}
     for key in set(zip(test.team, test.lean, strict=True)):
@@ -227,10 +231,17 @@ def split(rounds, cut):
     return rounds[rounds.series_ended < cut], rounds[rounds.series_began >= cut]
 
 
+def on_offer(con, cut):
+    """Lists each map and team the Brief could have shown on attack before a date."""
+    maps = open_maps(con, cut)
+    return {(name, team) for name, team in con.execute(ATTACKED, {"cut": cut}).fetchall() if name in maps}
+
+
 def run(con, at=READ_AT):
     """Tests each league from its own date, learning from every earlier match in any league."""
     reads, cuts = {name: early_reads(con, name, at)[0] for name in SITES}, cutoffs(con)
-    found = {league: run_league(reads, league, cut, set(con.execute(ATTACKED, {"cut": cut}).fetchall())) for league, cut in cuts.items()}
+    plants = {name: late_plants(con, name, at) for name in SITES}
+    found = {league: run_league(reads, plants, league, cut, on_offer(con, cut)) for league, cut in cuts.items()}
     found = {league: test for league, test in found.items() if test}
     return {"at": at, "cutoffs": dates(cuts), "leagues": found}
 
@@ -245,8 +256,8 @@ def over_usual(every):
             "maps": {name: len(rows) for name, rows in ready.groupby("map")}}
 
 
-def run_league(reads, league, cut, attacked):
-    """Tests one league. A team counts as called only on maps it had attacked on before the date."""
+def run_league(reads, plants, league, cut, offered):
+    """Tests one league. A call counts only for a map and team the Brief offered before the date."""
     results, maps = [], {}
     for name, rounds in reads.items():
         if rounds.empty:
@@ -255,8 +266,8 @@ def run_league(reads, league, cut, attacked):
         test = test[test.circuit == league]
         if len(train) < MIN_TRAIN or test.empty:
             continue
-        picks = forecast(train, test, list(SITES[name]))
-        picks["called"] &= np.array([(name, team) in attacked for team in test.team])
+        picks = forecast(train, test, list(SITES[name]), split(plants[name], cut)[0])
+        picks["called"] &= np.array([(name, team) in offered for team in test.team])
         right = picks.assign(map=name, series=test.series, circuit=test.circuit, **{f: picks[f] == test.site for f in FORECASTS})
         maps[name] = score(right, right.series)
         results.append(right)

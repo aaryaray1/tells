@@ -111,5 +111,8 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 - The other one asked for exact match end times. Claude widened the safety margin after a match's last map instead of extracting every match again.
 - Codex, fourth review, after the push: 16 findings, all fixed. The main one: the site check still scored opponents that had never attacked on that map before the test date, which the Brief couldn't have shown. Claude had already reported those totals to Aarya and had to correct them.
 - One finding was about a test Claude wrote for the setup lock. It would have passed with no lock at all.
+- Codex, fifth review: 16 findings, all fixed. A forecast against a rival that was exactly right crashed the setup. The site check could also name the wrong usual site, because it skipped plants without a readable position, and one unusual team could make a weakness look lasting.
+- It also stopped a bad suggestion from Claude: giving Junie the map outline as a task, though Aarya had already decided to keep that smoothing.
+- Claude had fixed damaged results with a list of required parts, and Codex got past it. Each saved result now carries a checksum of all its contents.
 
 **In my words**
