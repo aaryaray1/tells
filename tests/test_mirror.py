@@ -224,6 +224,17 @@ def test_one_unusual_team_is_not_enough_evidence_that_weaknesses_last():
     assert found["low"] == 0
 
 
+def test_one_team_that_shapes_everyone_elses_peers_is_not_enough_either():
+    cut = pd.Timestamp("2026-02-01", tz="UTC")
+    groups = [(f"t{i}", f"{half}{i}", day, 0 if i == 7 else 5 * (i + 1), 10 * (i + 1))
+              for i in range(8) for half, day in (("a", "2026-01-01"), ("b", "2026-03-01"))]
+    found = mirror.persistence(frame(*groups), cut, least=10, matches=1)
+    assert found["low"] > 0 and found["behind"]["low"] > 0
+    assert found["weakest"] == 0
+    spread = [(team, series, day, int(team[1:]), 10) for team, series, day, *_ in groups]
+    assert mirror.persistence(frame(*spread), cut, least=10, matches=1)["weakest"] > 0
+
+
 def test_each_league_is_checked_from_its_own_date():
     groups = [(f"t{i}", f"{half}{i}", day, i, 10) for i in range(10) for half, day in (("a", "2026-01-01"), ("b", "2026-03-01"))]
     vct = frame(*groups)

@@ -98,8 +98,8 @@ export function OperatorView({ filters, weapons, shape, weapon, onWeapon }: {
           </ol>
           {people.length > 0 && (
             <p className="note">
-              Bars show rounds spent forward: seen at least twice in that window in ground the other side regularly walks in the
-              first 20 seconds.
+              Bars show rounds spent forward: seen at least twice in that window in spots where at least 35% of 50 or more position
+              updates in the first 20 seconds came from the other side.
             </p>
           )}
         </section>

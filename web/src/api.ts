@@ -16,7 +16,7 @@ export type Options = {
 
 export type Choices = Record<"player" | "agent" | "patch" | "composition", Choice[]>;
 
-export type MapShape = { map: string; path: string };
+export type MapShape = { map: string; path: string; left: number; top: number; right: number; bottom: number };
 
 export type Finding = {
   player: string;
@@ -139,6 +139,7 @@ export type MirrorTest = {
   correlation: number;
   low: number;
   high: number;
+  weakest: number;
   worstTeams: number;
   worstEarlier: number;
   worstLater: number;

@@ -114,5 +114,8 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 - Codex, fifth review: 16 findings, all fixed. A forecast against a rival that was exactly right crashed the setup. The site check could also name the wrong usual site, because it skipped plants without a readable position, and one unusual team could make a weakness look lasting.
 - It also stopped a bad suggestion from Claude: giving Junie the map outline as a task, though Aarya had already decided to keep that smoothing.
 - Claude had fixed damaged results with a list of required parts, and Codex got past it. Each saved result now carries a checksum of all its contents.
+- Codex, sixth review: 9 findings, all fixed. One unusual team could still make a weakness look lasting, because it also shaped the rates the others were compared with. The check now runs again without each team in turn.
+- The checksum had replaced the list of required parts, and Codex showed that both are needed: a checksum can't tell that a result was incomplete when it was saved.
+- Claude had told Aarya the match files could be deleted to save space. That was safe only while the match lists stayed the same, so the app now checks them too.
 
 **In my words**

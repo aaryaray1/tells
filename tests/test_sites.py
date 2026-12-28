@@ -187,8 +187,7 @@ def test_run_scores_each_league_after_its_own_date(monkeypatch):
         assert test["overall"]["correct"]["lean"] == test["overall"]["rounds"] == rounds
         assert test["generalOverLeague"]["maps"] == {"ascent": rounds}
     monkeypatch.setattr(backtest, "MIN_MAP_ROUNDS", 60)
-    hidden = sites.run(con)["leagues"]["VCT"]
-    assert (hidden["overall"]["rounds"], hidden["generalOverLeague"]) == (10, None)
+    assert sites.run(con)["leagues"] == {}
 
 
 def test_the_usual_site_counts_plants_without_readable_positions(monkeypatch):

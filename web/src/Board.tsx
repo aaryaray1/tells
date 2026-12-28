@@ -17,8 +17,9 @@ type Props = {
   sites?: Record<string, [number, number]>;
 };
 
-function boundsOf(path: string) {
+function boundsOf({ path, ...edge }: MapShape) {
   const numbers = (path.match(/-?\d+/g) ?? []).map(Number);
+  if (numbers.length === 0) return { left: edge.left, top: edge.top, width: edge.right - edge.left, height: edge.bottom - edge.top };
   const xs = numbers.filter((_, i) => i % 2 === 0);
   const ys = numbers.filter((_, i) => i % 2 === 1);
   const left = Math.min(...xs);
@@ -44,7 +45,7 @@ function apart(marks: Pin[], gap: number, box: Box) {
 }
 
 export function Board({ shape, heat, heatSize, heatLabel, findings = [], pins, selected, onSelect, sites = {} }: Props) {
-  const box = useMemo(() => boundsOf(shape.path), [shape.path]);
+  const box = useMemo(() => boundsOf(shape), [shape]);
   const unit = Math.max(box.width, box.height) / 100;
   const pad = unit * 3;
   const most = Math.max(1, ...heat.map((c) => c.rounds));

@@ -3,8 +3,11 @@ import bisect
 import hashlib
 import json
 import os
+import shutil
+import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from pathlib import Path
 
 import pandas as pd
 
@@ -18,9 +21,9 @@ TABLES = ("games", "rounds", "players", "positions", "kills", "revives", "casts"
 SOURCES = ("feed.py", "replay.py", "extract.py")
 
 
-def fingerprint(*inputs):
-    """Names the extraction code and the exact contents of the files a series is made from."""
-    digest = hashlib.sha256()
+def fingerprint(series_id, *inputs):
+    """Names the series, the extraction code and the exact contents of the files it is made from."""
+    digest = hashlib.sha256(f"{series_id}:".encode())
     for name in SOURCES:
         digest.update((ROOT / "tells" / name).read_bytes())
     for path in inputs:
@@ -180,21 +183,31 @@ def extract_series(feed_path, supplement_path):
     return rows
 
 
-def run_one(series_id, feed_path, supplement_path, out_dir):
-    done = out_dir / f"{series_id}.done"
-    current = fingerprint(feed_path, supplement_path)
+def prepare_one(series_id, feed_path, supplement_path, out_dir, staging):
+    """Extracts one series into a private folder and returns its inputs, or nothing when it is already done."""
+    current = fingerprint(series_id, feed_path, supplement_path)
     if finished(out_dir, series_id) == current:
-        return series_id
-    done.unlink(missing_ok=True)
+        return None
+    folder = staging / series_id
+    folder.mkdir(parents=True)
     for name, rows in extract_series(feed_path, supplement_path).items():
-        target = out_dir / name / f"{series_id}.parquet"
-        target.unlink(missing_ok=True)
         if rows:
             frame = pd.DataFrame(rows)
             frame.insert(0, "series", series_id)
-            frame.to_parquet(target, index=False)
-    finish(out_dir, series_id, current)
-    return series_id
+            frame.to_parquet(folder / f"{name}.parquet", index=False)
+    return current
+
+
+def publish(series_id, inputs, out_dir, staging):
+    """Moves a finished series into place. Only the process that holds the writer lock may do this."""
+    (out_dir / f"{series_id}.done").unlink(missing_ok=True)
+    for name in TABLES:
+        target, fresh = out_dir / name / f"{series_id}.parquet", staging / series_id / f"{name}.parquet"
+        target.unlink(missing_ok=True)
+        if fresh.exists():
+            fresh.replace(target)
+    finish(out_dir, series_id, inputs)
+    shutil.rmtree(staging / series_id, ignore_errors=True)
 
 
 def main():
@@ -211,12 +224,21 @@ def extract_all(limit, workers):
     out_dir = CACHE_DIR / "tables"
     for name in TABLES:
         (out_dir / name).mkdir(parents=True, exist_ok=True)
-    began, failed = time.time(), []
-    with ProcessPoolExecutor(workers) as pool:
-        jobs = {pool.submit(run_one, *job, out_dir): job[0] for job in series_jobs(limit)}
+    began, failed, room = time.time(), [], CACHE_DIR / "staging"
+    shutil.rmtree(room, ignore_errors=True)
+    room.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=room, ignore_cleanup_errors=True) as private, ProcessPoolExecutor(workers) as pool:
+        staging = Path(private)
+        jobs = {pool.submit(prepare_one, *job, out_dir, staging): job[0] for job in series_jobs(limit)}
         for n, future in enumerate(as_completed(jobs), 1):
-            if future.exception():
-                failed.append((jobs[future], repr(future.exception())))
+            problem = future.exception()
+            if not problem and future.result():
+                try:
+                    publish(jobs[future], future.result(), out_dir, staging)
+                except OSError as error:
+                    problem = error
+            if problem:
+                failed.append((jobs[future], repr(problem)))
             if n % 100 == 0 or n == len(jobs):
                 print(f"{n}/{len(jobs)} series, {time.time() - began:.0f}s, {len(failed)} failed", flush=True)
     for series_id, error in failed:

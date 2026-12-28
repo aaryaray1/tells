@@ -231,17 +231,15 @@ def split(rounds, cut):
     return rounds[rounds.series_ended < cut], rounds[rounds.series_began >= cut]
 
 
-def on_offer(con, cut):
-    """Lists each map and team the Brief could have shown on attack before a date."""
-    maps = open_maps(con, cut)
-    return {(name, team) for name, team in con.execute(ATTACKED, {"cut": cut}).fetchall() if name in maps}
-
-
 def run(con, at=READ_AT):
     """Tests each league from its own date, learning from every earlier match in any league."""
     reads, cuts = {name: early_reads(con, name, at)[0] for name in SITES}, cutoffs(con)
     plants = {name: late_plants(con, name, at) for name in SITES}
-    found = {league: run_league(reads, plants, league, cut, on_offer(con, cut)) for league, cut in cuts.items()}
+    found = {}
+    for league, cut in cuts.items():
+        maps = open_maps(con, cut)
+        offered = {(name, team) for name, team in con.execute(ATTACKED, {"cut": cut}).fetchall()}
+        found[league] = run_league({name: reads[name] for name in reads if name in maps}, plants, league, cut, offered)
     found = {league: test for league, test in found.items() if test}
     return {"at": at, "cutoffs": dates(cuts), "leagues": found}
 
@@ -257,7 +255,7 @@ def over_usual(every):
 
 
 def run_league(reads, plants, league, cut, offered):
-    """Tests one league. A call counts only for a map and team the Brief offered before the date."""
+    """Tests one league. A Brief call counts only for a team that had attacked on the map before the date."""
     results, maps = [], {}
     for name, rounds in reads.items():
         if rounds.empty:

@@ -61,7 +61,7 @@ function OperatorLine({ data, side, least }: { data: BriefOperator; side: string
       <strong>{data.main.name}</strong> is the main Operator player, with {data.main.rounds} of the team's {data.held} Operator rounds, over {plural(data.main.maps, "map")}.{" "}
       {forward.length > 0 ? `Share of rounds seen forward: ${forward.join(", ")}.` : "The data has no positions for those rounds."}
       <small>All maps: {data.rounds} {sideName(side)} rounds over {plural(data.sideMaps, "map")}. An Operator in {plural(data.held, "round")}, over {plural(data.maps, "map")}. Forward means two recorded
-        positions in ground the other side usually walks early. Each share counts rounds with at least one recorded position in that part of the round. This is their record, not a forecast.</small>
+        positions in spots where at least 35% of 50 or more early position updates came from the other side. Each share counts rounds with at least one recorded position in that part of the round. This is their record, not a forecast.</small>
     </p>
   );
 }

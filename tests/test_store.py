@@ -1,4 +1,5 @@
 import csv
+import json
 from datetime import UTC, datetime
 
 import duckdb
@@ -6,7 +7,7 @@ import pandas as pd
 import pytest
 
 from tells.extract import finish
-from tells.store import build, generation
+from tells.store import build, generation, lists
 
 
 @pytest.fixture(scope="module")
@@ -166,6 +167,16 @@ def test_a_session_the_metadata_calls_invalid_is_left_out(inputs):
     with duckdb.connect() as con:
         build(con, tables, data)
         assert con.execute("select distinct session from round_info").fetchall() == [(1,)]
+
+
+def test_a_database_remembers_the_match_lists_it_was_made_with(inputs):
+    tables, data = inputs()
+    with duckdb.connect() as con:
+        build(con, tables, data)
+        kept = json.loads(con.execute("select lists from build_info").fetchall()[0][0])
+    assert kept == lists(data) and len(kept) == 4
+    (data / "meta" / "teams.csv").unlink()
+    assert set(kept) - set(lists(data)) == {"meta/teams.csv"}
 
 
 def test_changed_match_dates_make_a_new_generation(inputs):

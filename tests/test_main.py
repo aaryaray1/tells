@@ -67,11 +67,11 @@ def launch(tmp_path, monkeypatch):
     return state
 
 
-def make_database(path, build, made_as=launcher.FORMAT):
+def make_database(path, build, made_as=launcher.FORMAT, listed=None):
     with duckdb.connect(str(path)) as con:
-        con.execute("create table build_info(generation varchar, format int)")
+        con.execute("create table build_info(generation varchar, format int, lists varchar)")
         if build is not None:
-            con.execute("insert into build_info values (?, ?)", [build, made_as])
+            con.execute("insert into build_info values (?, ?, ?)", [build, made_as, json.dumps(listed or {})])
 
 
 @pytest.mark.parametrize("database", ["missing", "old", "current", "no-build-info"])
@@ -231,7 +231,7 @@ def test_tables_are_outdated_when_a_feed_or_its_marker_changes(launch, monkeypat
     monkeypatch.setattr(launcher, "series_jobs", lambda: iter([("s1", feed, None)]))
     marker = tmp_path / "s1.done"
     assert launch.really_outdated(tmp_path)
-    marker.write_text(json.dumps({"inputs": launcher.fingerprint(feed, None)}))
+    marker.write_text(json.dumps({"inputs": launcher.fingerprint("s1", feed, None)}))
     assert not launch.really_outdated(tmp_path)
     feed.write_text("another")
     assert launch.really_outdated(tmp_path)
@@ -251,6 +251,21 @@ def test_a_missing_check_is_rerun_without_the_match_files(launch, monkeypatch):
     assert len(launch.servers) == 1
 
 
+@pytest.mark.parametrize("step", ["serve", "setup"])
+def test_a_corrected_match_list_is_not_ignored_without_the_match_files(launch, monkeypatch, step):
+    make_database(launch.db, "old-build", listed=launcher.lists(launch.data))
+    (launch.data / "val" / "feed").unlink()
+    with open(launch.data / "val" / "series.csv", "a", encoding="utf-8") as file:
+        file.write("s2,val/other,\n")
+    monkeypatch.setattr(sys, "argv", ["tells", step])
+
+    with pytest.raises(SystemExit) as error:
+        launcher.main()
+
+    assert "val/series.csv changed" in str(error.value)
+    assert launch.runs == launch.servers == []
+
+
 def test_an_older_database_is_not_served_without_the_match_files(launch, monkeypatch):
     make_database(launch.db, "old-build", made_as=launcher.FORMAT - 1)
     (launch.data / "val" / "series.csv").unlink()
@@ -265,7 +280,7 @@ def test_an_older_database_is_not_served_without_the_match_files(launch, monkeyp
 
 @pytest.mark.parametrize("removed", ["series.csv", "feed"])
 def test_a_finished_database_is_served_without_the_match_files(launch, monkeypatch, removed):
-    make_database(launch.db, "old-build")
+    make_database(launch.db, "old-build", listed=launcher.lists(launch.data))
     (launch.data / "val" / removed).unlink()
     monkeypatch.setattr(sys, "argv", ["tells"])
 

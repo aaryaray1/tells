@@ -73,7 +73,8 @@ function Breakdown({ caption, head, rows, unit }: {
 }
 
 function link(test: MirrorTest) {
-  if (test.low > 0) return "Earlier and later results are linked across teams.";
+  if (test.weakest > 0) return "Earlier and later results are linked across teams, and teams that trailed still did.";
+  if (test.low > 0) return "Earlier and later results are linked across teams, but not firmly enough to call a weakness lasting.";
   if (test.high < 0) return "Teams that did worse earlier tended to do better later.";
   return "There is no clear link between earlier and later results across teams.";
 }

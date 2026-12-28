@@ -13,6 +13,15 @@ FILES = {
     "answers": ("answer_test.json", ("answers.py", "backtest.py", "scout.py", "sites.py", "store.py")),
     "mirror": ("mirror_test.json", ("backtest.py", "mirror.py", "sites.py", "store.py")),
 }
+PARTS = {
+    "habits": ("cutoffs", "weights", "kinds", "brief"), "sites": ("cutoffs", "leagues"),
+    "answers": ("cutoffs", "leagues"), "mirror": ("cutoffs", "metrics"),
+}
+
+
+def whole(result, name):
+    """Tells whether a result has every part the screens read."""
+    return isinstance(result, dict) and all(isinstance(result.get(part), dict) for part in PARTS[name])
 
 
 def version(con, name):
@@ -29,6 +38,8 @@ def seal(result):
 
 
 def sealed(con, name, result):
+    if not whole(result, name):
+        raise ValueError(f"The {name} result is missing one of {', '.join(PARTS[name])}")
     plain = json.loads(json.dumps(result | {"version": version(con, name)}, allow_nan=False))
     return plain | {"seal": seal(plain)}
 
@@ -52,7 +63,7 @@ def current(con, name, folder=CACHE_DIR):
         return None
     try:
         result = json.loads(path.read_text(encoding="utf-8"))
-        intact = isinstance(result, dict) and result.pop("seal", None) == seal(result)
+        intact = whole(result, name) and result.pop("seal", None) == seal(result)
         return result if intact and result["version"] == version(con, name) else None
     except (duckdb.CatalogException, ValueError):
         return None

@@ -1,4 +1,5 @@
 import hashlib
+import json
 
 import duckdb
 import pandas as pd
@@ -7,11 +8,12 @@ from tells.abilities import CATALOGUE
 from tells.config import CACHE_DIR, DATA_DIR, ROOT
 from tells.extract import fingerprint, finished, series_jobs
 from tells.lock import alone
+from tells.manifest import inside
 
 DB_PATH = CACHE_DIR / "tells.duckdb"
 SOURCE_TABLES = ("games", "rounds", "players", "positions", "kills", "casts")
 BUILT_BY = ("store.py", "abilities.py")
-FORMAT = 2
+FORMAT = 3
 METADATA = ("meta/games.csv", "meta/teams.csv", "meta/characters.csv", "val/series.csv")
 LEAGUE = "case when event like 'Game Changers%' then 'Game Changers' else 'VCT' end"
 
@@ -79,13 +81,19 @@ def connect(read_only=True):
     return duckdb.connect(str(DB_PATH), read_only=read_only)
 
 
+def lists(data_dir):
+    """Sums up each match list that is present, so a later correction to one shows."""
+    found = {name: inside(name, data_dir) for name in METADATA}
+    return {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in found.items() if path.exists()}
+
+
 def generation(tables_dir, data_dir):
     """Changes whenever the extracted matches or the code that builds the tables change."""
     digest = hashlib.sha256()
     for name in BUILT_BY:
         digest.update((ROOT / "tells" / name).read_bytes())
     for name in METADATA:
-        digest.update((data_dir / name).read_bytes())
+        digest.update(inside(name, data_dir).read_bytes())
     for done in sorted(tables_dir.glob("*.done")):
         digest.update(f"{done.stem}:{done.read_text()}".encode())
     return digest.hexdigest()
@@ -103,14 +111,14 @@ def require_complete(tables_dir):
 
 def require_current(made_from):
     """Refuses a set of series that is missing matches or was made by other code or files."""
-    old = [series for series, *inputs in series_jobs() if made_from.get(series) != fingerprint(*inputs)]
+    old = [series for series, *inputs in series_jobs() if made_from.get(series) != fingerprint(series, *inputs)]
     if old:
         raise RuntimeError(f"{len(old)} series need extracting again. Run python -m tells.extract")
 
 
 def build(con, tables_dir, data_dir):
     require_complete(tables_dir)
-    before = generation(tables_dir, data_dir)
+    before, listed = generation(tables_dir, data_dir), json.dumps(lists(data_dir))
     for name in SOURCE_TABLES:
         files = quoted(tables_dir / name / "*.parquet")
         numbered = ", file_row_number=true" if name == "positions" else ""
@@ -130,7 +138,7 @@ def build(con, tables_dir, data_dir):
     con.register("abilities", kinds)
     con.execute(SCHEMA)
     con.unregister("abilities")
-    con.execute("create table build_info as select ? as generation, ? as format", [before, FORMAT])
+    con.execute("create table build_info as select ? as generation, ? as format, ? as lists", [before, FORMAT, listed])
     if generation(tables_dir, data_dir) != before:
         raise RuntimeError("The extracted matches changed during the build. Run it again")
 

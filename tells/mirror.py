@@ -21,6 +21,7 @@ MIN_PEER_CHANCES = 100
 MIN_PEER_SERIES = 5
 MIN_TEAM_CHANCES = 150
 METRICS = ("untraded", "early", "unused")
+FEWEST_TEAMS = 8
 GAME = ["series", "session", "game"]
 ROUND = [*GAME, "round"]
 
@@ -200,8 +201,25 @@ def report(con, tables, filters, size=250):
             "tradeSeconds": TRADE_SECONDS, "earlySeconds": EARLY_SECONDS}
 
 
-def persistence(table, cut, least=MIN_TEAM_CHANCES, draws=1000, seed=0, **peers):
-    """Checks whether teams that were worse than their peers before the cutoff still are after it."""
+def persistence(table, cut, **options):
+    """Checks whether weak spots last, and whether that still holds without any single team."""
+    found = lasting(table, cut, **options)
+    if not found:
+        return None
+    weakest = floor_of(found)
+    if weakest > 0:
+        weakest = min(weakest, *(floor_of(lasting(table[table.team != team], cut, fewest=FEWEST_TEAMS - 1, **options))
+                                 for team in table.team.unique()))
+    return found | {"weakest": weakest}
+
+
+def floor_of(found):
+    """Gives the lower of the two bounds a lasting weakness needs above zero."""
+    return min(found["low"], found["behind"]["low"]) if found and found["behind"] else 0.0
+
+
+def lasting(table, cut, least=MIN_TEAM_CHANCES, draws=1000, seed=0, fewest=FEWEST_TEAMS, **peers):
+    """Compares each team's gap to its peers before the cutoff with the gap after it."""
     parts, halves = [], []
     for half in split(table.drop(columns="peers"), cut):
         half = prepare(half, **peers)
@@ -210,7 +228,7 @@ def persistence(table, cut, least=MIN_TEAM_CHANCES, draws=1000, seed=0, **peers)
         parts.append(gaps[gaps["count"] >= least]["mean"])
         halves.append(half)
     both = pd.concat(parts, axis=1, join="inner", keys=["earlier", "later"])
-    if len(both) < 8 or both.round(9).nunique().min() < 2:
+    if len(both) < fewest or both.round(9).nunique().min() < 2:
         return None
     drawn = both.round(9).to_numpy()[np.random.default_rng(seed).integers(0, len(both), (draws, len(both)))]
     low, high = np.percentile([linked(teams) for teams in drawn], [2.5, 97.5])

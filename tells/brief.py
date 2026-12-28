@@ -16,7 +16,7 @@ RULES = {
     "sites": ((("generalOverLeague", "low"),), (("generalOverLeague", "series"),),
               tuple(("generalOverLeague", name) for name in ("right", "usual", "rounds"))),
     "smokes": ((("brief", "low"),), (("brief", "series"),), tuple(("brief", name) for name in ("right", "usual", "known"))),
-    "fixes": ((("low",), ("behind", "low")), (("behind", "teams"), ("behind", "series")), (("behind", "later"), ("behind", "high"))),
+    "fixes": ((("weakest",),), (("behind", "teams"), ("behind", "series")), (("behind", "later"), ("behind", "low"), ("behind", "high"))),
 }
 
 

@@ -13,7 +13,7 @@ from tells.extract import fingerprint, series_jobs
 from tells.lock import alone
 from tells.manifest import has_data
 from tells.results import FILES, current
-from tells.store import DB_PATH, FORMAT, connect, generation
+from tells.store import DB_PATH, FORMAT, connect, generation, lists
 
 MODULES = {"habits": "backtest", "sites": "sites", "answers": "answers", "mirror": "mirror"}
 
@@ -37,6 +37,19 @@ def built_from(path):
         return None
 
 
+def usable_alone():
+    """Tells whether a finished database can be used without the match files. A corrected match list means it can't."""
+    if built_from(DB_PATH) is None:
+        return False
+    with duckdb.connect(str(DB_PATH), read_only=True) as con:
+        made_with = json.loads(con.execute("select lists from build_info").fetchall()[0][0])
+    changed = [name for name, digest in lists(DATA_DIR).items() if made_with.get(name) != digest]
+    if changed:
+        raise SystemExit(f"{', '.join(changed)} changed since the database was made. Restore the match files in {DATA_DIR} "
+                         "so it can be rebuilt, or put the earlier version of the list back.")
+    return True
+
+
 def stale(con):
     return [name for name in FILES if current(con, name) is None]
 
@@ -48,15 +61,17 @@ def outdated(tables):
             made_from = json.loads((tables / f"{series}.done").read_text())["inputs"]
         except (OSError, ValueError, KeyError, TypeError):
             return True
-        if made_from != fingerprint(*inputs):
+        if made_from != fingerprint(series, *inputs):
             return True
     return False
 
 
 def ready():
     """Tells whether the database is current and checked. Without the match files, a finished database is enough."""
-    built = built_from(DB_PATH)
-    if built is None or (has_data() and (outdated(CACHE_DIR / "tables") or built != generation(CACHE_DIR / "tables", DATA_DIR))):
+    if has_data():
+        if outdated(CACHE_DIR / "tables") or built_from(DB_PATH) != generation(CACHE_DIR / "tables", DATA_DIR):
+            return False
+    elif not usable_alone():
         return False
     with connect() as con:
         return not stale(con)
@@ -68,7 +83,7 @@ def prepare():
         run("extract")
         if built_from(DB_PATH) != generation(CACHE_DIR / "tables", DATA_DIR):
             run("store")
-    elif built_from(DB_PATH) is None:
+    elif not usable_alone():
         problem = "The database was made by another version of Tells and has to be rebuilt, but there is no" if DB_PATH.exists() else "No"
         raise SystemExit(f"{problem} match data in {DATA_DIR}. Clone the hackathon starter there, or set STL_DATA_DIR.")
     with connect() as con:

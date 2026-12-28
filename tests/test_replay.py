@@ -254,12 +254,13 @@ def test_latest_validity_wins_even_in_a_partial_state(feed):
 def test_marker_goes_stale_when_an_input_changes(tmp_path):
     source = tmp_path / "feed.zst"
     source.write_bytes(b"one")
-    before = fingerprint(source, None)
-    assert fingerprint(source, None) == before
+    before = fingerprint("s", source, None)
+    assert fingerprint("s", source, None) == before
+    assert fingerprint("S", source, None) != before
     made = source.stat()
     source.write_bytes(b"two")
     os.utime(source, ns=(made.st_atime_ns, made.st_mtime_ns))
-    assert fingerprint(source, None) != before
+    assert fingerprint("s", source, None) != before
 
 
 def test_primary_weapon_prefers_the_rifle_slot():
@@ -283,11 +284,20 @@ def test_a_series_is_extracted_again_when_one_of_its_files_is_gone(tmp_path, mon
     monkeypatch.setattr(extract, "extract_series", lambda *_: runs.append(1) or {"kills": [{"t": 1}], "revives": []})
     (tmp_path / "kills").mkdir()
     (tmp_path / "feed").touch()
-    job = ("s", tmp_path / "feed", None, tmp_path)
-    extract.run_one(*job)
-    extract.run_one(*job)
+
+    def extract_one(name):
+        inputs = extract.prepare_one(name, tmp_path / "feed", None, tmp_path, tmp_path / "staging")
+        if inputs:
+            extract.publish(name, inputs, tmp_path, tmp_path / "staging")
+
+    extract_one("s")
+    extract_one("s")
     assert len(runs) == 1
     (tmp_path / "kills" / "s.parquet").unlink()
-    extract.run_one(*job)
+    extract_one("s")
     assert len(runs) == 2
-    assert extract.finished(tmp_path, "s") == fingerprint(tmp_path / "feed", None)
+    assert extract.finished(tmp_path, "s") == fingerprint("s", tmp_path / "feed", None)
+    extract_one("S")
+    assert len(runs) == 3
+    assert {"S.done", "S.parquet"} <= {path.name for path in tmp_path.rglob("*")}
+    assert extract.finished(tmp_path, "S") == fingerprint("S", tmp_path / "feed", None)
