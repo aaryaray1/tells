@@ -26,6 +26,8 @@ button { cursor: pointer; }
 
 .page { max-width: 1360px; margin: 0 auto; padding: 20px 28px 56px; }
 
+.made-up { margin-bottom: 14px; padding: 8px 12px; border: 1px solid var(--tell); border-radius: 4px; background: var(--board); font-weight: 650; }
+
 .top { display: flex; align-items: baseline; gap: 32px; }
 .brand { font-size: 1.25rem; font-weight: 800; font-stretch: 125%; }
 .top nav { display: flex; flex-wrap: wrap; gap: 4px 20px; }

@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -99,12 +100,24 @@ def serve(host, port):
     uvicorn.run(api.app, host=host, port=port)
 
 
+def demo(host, port):
+    """Opens Tells on made-up matches, kept in their own folder away from the real ones."""
+    folder = CACHE_DIR / "demo"
+    env = os.environ | {"TELLS_CACHE_DIR": str(folder), "STL_DATA_DIR": str(folder / "data")}
+    for step in (["tells.demo"], ["tells", "--host", host, "--port", str(port)]):
+        done = subprocess.run([sys.executable, "-m", *step], env=env, check=False)
+        if done.returncode:
+            raise SystemExit(done.returncode)
+
+
 def main():
     parser = argparse.ArgumentParser(prog="python -m tells", description="Prepare the match data and open Tells")
-    parser.add_argument("step", nargs="?", choices=("serve", "setup"), default="serve")
+    parser.add_argument("step", nargs="?", choices=("serve", "setup", "demo"), default="serve")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
+    if args.step == "demo":
+        return demo(args.host, args.port)
     if args.step == "setup" or not ready():
         with alone("setup"):
             if args.step == "setup" or not ready():

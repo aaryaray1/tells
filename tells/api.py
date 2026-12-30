@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from tells import answers, brief, mirror, scout, sites
 from tells.abilities import KINDS
 from tells.config import ROOT
+from tells.demo import is_made_up
 from tells.maps import describe_map
 from tells.results import FILES, current
 from tells.store import connect
@@ -60,7 +61,7 @@ def cursor():
 @shared(1)
 def all_options():
     with database().cursor() as con:
-        return scout.options(con)
+        return scout.options(con) | {"madeUp": is_made_up(con)}
 
 
 @shared(32)

@@ -61,6 +61,12 @@ A part is printed only if it passed in this league:
 
 Each pass must rest on at least 5 later series, habits also on 5 players, and fixes on 5 teams. With less, the part counts as untested. Results and samples are listed under "What passed, and what we left out". The Operator line is labelled as a record, because it isn't a tested forecast.
 
+## Testing the checks themselves
+
+`python -m tells.known_answers` plays six seasons of made-up matches with known patterns in them and runs the normal build and checks. It takes a few minutes. No match data is involved, so the result can be printed here: 44 of 78 real patterns were found, and 0 of 30 empty ones passed.
+
+Most of the misses are habits, 25 of 34. The habit check doesn't ask whether a habit exists. It asks whether mixing in other players' rate clearly beats the player's own past rate, which is a harder question. So a habit marked "On record, not a forecast" may still be real. Six seasons is a small test, results move from season to season, and the patterns are simpler than real play.
+
 ## Known weak points
 
 - The choice of smokes for Answer it, the headcount of 2 or 3 defenders, and the three Mirror measures were made after looking at later matches with a single cutoff date. They count as exploratory. The dates per league were chosen afterwards and applied once, with the same 70% rule.

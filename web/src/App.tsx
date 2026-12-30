@@ -17,6 +17,12 @@ type State = Record<string, string | undefined>;
 
 const readUrl = (): State => ({ ...START, ...Object.fromEntries(new URLSearchParams(window.location.search)) });
 
+function demoTeams(picked: State, options: Options): State {
+  const [first, second] = options.teams;
+  const known = (id?: string) => options.teams.some((t) => t.id === id);
+  return { team: known(picked.team) ? picked.team : first?.id, us: known(picked.us) ? picked.us : second?.id };
+}
+
 function Select(props: { label: string; value?: string; options: Choice[]; any?: string; onChange: (value?: string) => void }) {
   const { label, value, options, any, onChange } = props;
   return (
@@ -31,8 +37,9 @@ function Select(props: { label: string; value?: string; options: Choice[]; any?:
 }
 
 export function App() {
-  const [state, setState] = useState<State>(readUrl);
+  const [picked, setState] = useState<State>(readUrl);
   const { data: options, error } = useApi<Options>(apiUrl("options"));
+  const state = options?.madeUp ? { ...picked, ...demoTeams(picked, options) } : picked;
   const slot = state.view === "mirror" ? "us" : "team";
   const teamId = state[slot];
   const team = options?.teams.find((t) => t.id === teamId);
@@ -51,7 +58,7 @@ export function App() {
   useEffect(() => {
     const used = Object.entries(state).filter(([, v]) => v !== undefined) as [string, string][];
     window.history.replaceState(null, "", `?${new URLSearchParams(used)}`);
-  }, [state]);
+  }, [JSON.stringify(state)]);
 
   const set = (change: State) => setState((now) => ({ ...now, ...change }));
   const clear = { player: undefined, agent: undefined, patch: undefined, composition: undefined };
@@ -70,6 +77,7 @@ export function App() {
   const sample = utility?.sample;
   return (
     <main className="page">
+      {options.madeUp && <p className="made-up">Demo. These teams, players, matches and floor plans are made up.</p>}
       <header className="top">
         <span className="brand">Tells</span>
         <nav aria-label="Views">

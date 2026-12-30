@@ -8,6 +8,7 @@ export type Cell = { cx: number; cy: number; rounds: number };
 export type Choice = { id: string; name: string; rounds: number };
 
 export type Options = {
+  madeUp: boolean;
   teams: { id: string; name: string; rounds: number; maps: string[]; latest: string }[];
   maps: { map: string; rounds: number }[];
   kinds: string[];

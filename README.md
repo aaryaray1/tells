@@ -49,6 +49,14 @@ If the match data is somewhere else, set `STL_DATA_DIR` to its folder. After an 
 
 Run the tests with `python -m pytest -q`. They use small made-up matches, so they don't need the data.
 
+### Try it without the match data
+
+```bash
+python -m tells demo
+```
+
+This makes up a season of matches, runs the same checks on it and opens the same screens. It takes about a minute the first time, and every page says the matches are made up. You still need the install and `npm run build` steps above, but not the first `git clone`.
+
 ## How it works
 
 ```
@@ -61,9 +69,10 @@ GRID match files ──> extract ──> tables ──> store ──> DuckDB ─
 - **`tells/scout.py`, `sites.py`, `answers.py`, `mirror.py`** do the statistics.
 - **`tells/backtest.py`** and the `run` functions beside each part do the checks on later matches.
 - **`tells/brief.py`** keeps what passed its check.
+- **`tells/demo.py`** makes up matches, and **`known_answers.py`** uses them to test the checks.
 - **`tells/api.py`** and **`web/`** are the server and the screens.
 
-[docs/METHODOLOGY.md](docs/METHODOLOGY.md) explains how the forecasts are made and tested. [docs/AI_WORKFLOW.md](docs/AI_WORKFLOW.md) tells how Junie, Claude Code and Codex built this together, including what went wrong.
+[docs/METHODOLOGY.md](docs/METHODOLOGY.md) explains how the forecasts are made and tested. [docs/AI_WORKFLOW.md](docs/AI_WORKFLOW.md) shows how Junie, Claude Code and Codex built this together, with evidence of what went wrong.
 
 ## Limits
 

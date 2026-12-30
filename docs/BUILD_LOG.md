@@ -18,7 +18,7 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 - `junie "task"` failed with "Incorrect function" in a terminal without a console. Piping the task through standard input works.
 
 **Checked**
-- Measured results are kept out of this public file, because they come from the match data. The extractor compares its team scores and player kills with the official totals on every run.
+- Measured results are kept out of this public file, because they come from the match data. The extractor compares its team scores and player kills with the official totals each time it reads a match.
 - Substitutes are now handled. Teams list them as `inactive`, and the code demanded exactly 10 players.
 
 **Handoffs**
@@ -27,8 +27,8 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 
 **Go/no-go test**
 - Tested whether habits and early positions predict later matches, against simple baselines, then repeated it after the substitute fix.
-- The prototype's league average included later matches. The backtest now uses one calendar cutoff and nothing after it.
-- Results stay in `.cache/`, made by `python -m tells.backtest` and `python -m tells.sites`.
+- The prototype's league average included later matches. The backtest then used one calendar cutoff. Claude believed nothing after it was used, but Junie's tests showed otherwise the same evening (task 03 below).
+- Results stay in `.cache/`. That day they were printed, not saved, and the site test was a script outside the repo.
 
 **Also went wrong**
 - Claude read a finished waiting loop as a finished rebuild and ran the backtest on half-written tables. It was caught by a missing file error and run again.
@@ -117,5 +117,31 @@ Raw facts for the bonus write-up. One entry per working session: what was handed
 - Codex, sixth review: 9 findings, all fixed. One unusual team could still make a weakness look lasting, because it also shaped the rates the others were compared with. The check now runs again without each team in turn.
 - The checksum had replaced the list of required parts, and Codex showed that both are needed: a checksum can't tell that a result was incomplete when it was saved.
 - Claude had told Aarya the match files could be deleted to save space. That was safe only while the match lists stayed the same, so the app now checks them too.
+
+**In my words**
+
+## 2026-12-29
+
+**Tools:** Claude Code built the demo, the known-answer test and the showcase. Codex checked the claims in these documents, then reviewed the code. Junie CLI 26.12.2 tested the demo (task 07) in its own git worktree.
+
+**Built**
+- `python -m tells demo`: a season of made-up matches that goes through the real database build, checks and screens. Every page says it is made up. The screenshots needed it, because pictures of real results can't be published.
+- `python -m tells.known_answers`: made-up seasons with real and empty patterns planted in them. Over six seasons the checks found 44 of 78 real patterns, and none of the 30 empty ones passed.
+- `docs/showcase/`: pictures for the AI workflow page, and the script that takes them.
+
+**Went wrong**
+- In the first made-up season every player had spots nobody else used. Tells failed those habits, because other players' rates could only make the forecast worse. The season was made more like real play. The checks weren't changed.
+- The Utility screen said "the forecast did no clearly better", and had since 25 December. No test or review caught it. Claude saw it in a screenshot.
+- Three statements in this log were wrong, two of them about the first backtest. Codex found them by comparing the log with git, and they are corrected above.
+- The picture script would have photographed any server it was pointed at, including one with real results. Codex caught that. It now refuses unless every team is made up.
+- One season failed three seconds into a run and didn't fail again. The cause is unknown. The script now prints the exit code, and it kept the old picture as it should.
+
+**Made faster**
+- Three made-up seasons took 2 minutes 31 seconds, then 1 minute, with identical output. The generator had made a table for every player in every round.
+
+**Handoffs**
+- Codex, fact check of these documents: three statements wrong, corrected.
+- Codex, two reviews: 5 findings, all fixed. Four were about the demo and picture script failing badly. The second review found that the fix for a damaged demo still trusted one with a missing table.
+- Junie, task 07: 27 tests, 6 written to fail, all fixed. Four were the damaged-demo cases that Codex also reported. The other two were its own: fading habits changed one series late, and a map without a verdict was ignored.
 
 **In my words**
